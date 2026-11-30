@@ -1,0 +1,51 @@
+# Copy to config.toml (git-ignored) and edit addresses. Do not put passwords here.
+# 复制为 config.toml（已被 git 忽略）后修改邮箱地址。不要把密码或授权码写进这个文件。
+
+[features]
+# send_email is off until you set this to true. The tool is not registered when false.
+# 默认关闭。只有设为 true 时才会注册 send_email 工具，且仅 mode = "full" 的账号可发送。
+send_email = false
+
+[attachments]
+# download_attachment can write only inside this directory.
+# 附件只能保存到这个目录之内。
+allowed_dir = "~/.config/inkpost/attachments"
+
+[[accounts]]
+id = "personal-126"
+provider = "126"
+address = "you@126.com"
+password_env = "INKPOST_126_PASSWORD"
+# password_file = "~/.config/inkpost/secrets/126.txt"
+mode = "readonly"
+# Optional decoded folder names, if auto-detection is wrong.
+# trash = "已删除"
+# drafts = "草稿箱"
+# sent = "已发送"
+# junk = "垃圾邮件"
+
+[[accounts]]
+id = "personal-qq"
+provider = "qq"
+address = "you@qq.com"
+password_env = "INKPOST_QQ_PASSWORD"
+mode = "draft"
+
+# 163 uses the same shape as 126 (IMAP ID + local keyword search):
+# [[accounts]]
+# id = "personal-163"
+# provider = "163"
+# address = "you@163.com"
+# password_env = "INKPOST_163_PASSWORD"
+# mode = "readonly"
+
+# [[accounts]]
+# id = "other"
+# provider = "custom"
+# address = "you@example.com"
+# password_env = "INKPOST_CUSTOM_PASSWORD"
+# mode = "readonly"
+# imap_host = "imap.example.com"
+# imap_port = 993
+# smtp_host = "smtp.example.com"
+# smtp_port = 465

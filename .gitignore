@@ -1,4 +1,5 @@
 .env
+.env.*
 *.env
 secrets/
 *.pem
@@ -10,3 +11,9 @@ __pycache__/
 node_modules/
 dist/
 .DS_Store
+config.toml
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+
