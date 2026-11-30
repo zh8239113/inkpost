@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from inkpost.errors import ConfigError
-from inkpost.vault import DataStore, build_account_record, open_data_store
+from inkpost.errors import ConfigError, ValidationError
+from inkpost.vault import DataStore, allocate_account_id, build_account_record, open_data_store
 
 
 def _record():
@@ -16,6 +16,31 @@ def _record():
         address="you@126.com",
         mode="readonly",
     )
+
+
+def test_save_rejects_id_that_differs_only_by_case(tmp_path: Path) -> None:
+    store = DataStore.open(tmp_path)
+    store.save_account(
+        build_account_record(account_id="qq", provider="qq", address="a@qq.com", mode="readonly"),
+        "auth-code-value",
+    )
+    with pytest.raises(ValidationError, match="只差大小写"):
+        store.save_account(
+            build_account_record(
+                account_id="QQ", provider="qq", address="b@qq.com", mode="readonly"
+            ),
+            "other-auth-code",
+        )
+    assert store.record("qq") is not None
+    assert store.record("QQ") is None
+
+
+def test_allocate_account_id_uses_provider_then_suffix() -> None:
+    assert allocate_account_id("126", "you@126.com", set()) == "126"
+    assert allocate_account_id("qq", "you@qq.com", {"qq"}) == "qq-2"
+    assert allocate_account_id("qq", "you@qq.com", {"QQ", "qq-2"}) == "qq-3"
+    assert allocate_account_id("custom", "you@Example.com", set()) == "example.com"
+    assert allocate_account_id("126", "second@126.com", {"126", "126-2"}) == "126-3"
 
 
 def test_generated_master_key_is_mode_600_and_round_trips(tmp_path: Path) -> None:

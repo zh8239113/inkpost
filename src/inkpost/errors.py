@@ -27,3 +27,12 @@ class MailError(InkpostError):
 
 class AuthFailed(MailError):
     """The server rejected the credentials. The message must not contain them."""
+
+
+class ProbeExplanation(InkpostError):
+    """A connectivity failure rewritten for the console, plus a scrubbed original."""
+
+    def __init__(self, message: str, detail: str | None, *, auth_failed: bool) -> None:
+        super().__init__(message)
+        self.detail = detail
+        self.auth_failed = auth_failed

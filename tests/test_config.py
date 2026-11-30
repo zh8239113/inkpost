@@ -102,6 +102,28 @@ password_env = "B"
         load_config(path)
 
 
+def test_config_rejects_ids_that_differ_only_by_case(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """
+[[accounts]]
+id = "qq"
+provider = "qq"
+address = "a@qq.com"
+password_env = "A"
+
+[[accounts]]
+id = "QQ"
+provider = "qq"
+address = "b@qq.com"
+password_env = "B"
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="只差大小写"):
+        load_config(path)
+
+
 def test_resolve_password_env_and_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     account = make_account()
     with pytest.raises(ConfigError, match="INKPOST_TEST_PASSWORD"):

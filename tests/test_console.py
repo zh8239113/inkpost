@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from inkpost.console import LOGIN_LIMIT, ConsoleApp, client_is_private
-from inkpost.errors import AuthFailed
+from inkpost.errors import AuthFailed, ConfigError
 from inkpost.probe import probe_account
 from inkpost.vault import DataStore, build_account_record
 from tests.fakes import FakeImap, FakeSmtp
@@ -79,7 +79,7 @@ def test_console_refuses_public_source_addresses(tmp_path: Path) -> None:
     public = Client(app, ip="8.8.8.8")
     denied = public.get("/")
     assert denied.status == 403
-    assert b"non-private" in denied.body
+    assert "局域网" in denied.body.decode()
     allowed = Client(app, ip="192.168.1.20").get("/")
     assert allowed.status == 303
     opened = ConsoleApp(DataStore.open(tmp_path / "public"), allow_public=True)
@@ -206,11 +206,23 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
     form = client.get("/accounts/new")
     assert form.status == 200
     page = client.text(form)
-    assert "登录微软 / Sign in with Microsoft" in page
+    assert "登录微软" in page
+    assert "Sign in with Microsoft" not in page
     assert "disabled" in page
     assert "login.microsoftonline.com" not in page
     assert "https://mail.126.com/" in page
     assert "https://mail.qq.com/" in page
+    assert "邮箱地址" in page
+    assert 'placeholder="yourname@126.com"' in page
+    assert "不是登录密码" in page
+    assert 'id="advanced" hidden' in page
+    assert "发信功能未开启" in page
+    assert "只读" in page
+    assert "只能搜索、阅读" in page
+    assert "可存草稿" in page
+    assert "不能发信" in page
+    assert "Address" not in page
+    assert "name='account_id'" not in page
 
     imap.login_error = "LOGIN failed for hidden-auth-code"
     rejected = client.post(
@@ -218,15 +230,18 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
         {
             "csrf": _csrf(page),
             "provider": "126",
-            "account_id": "box",
             "address": "you@126.com",
             "mode": "draft",
             "authorization_code": "hidden-auth-code",
         },
     )
     assert rejected.status == 400
-    assert "hidden-auth-code" not in client.text(rejected)
-    assert store.record("box") is None
+    rejected_page = client.text(rejected)
+    assert "hidden-auth-code" not in rejected_page
+    assert "开启 IMAP/SMTP" in rejected_page
+    assert "技术详情" in rejected_page
+    assert "LOGIN failed" in rejected_page
+    assert store.record("126") is None
     assert "hidden-auth-code" not in caplog.text
 
     imap.login_error = None
@@ -236,7 +251,6 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
             {
                 "csrf": _csrf(client.text(rejected)),
                 "provider": "126",
-                "account_id": "box",
                 "address": "you@126.com",
                 "mode": "draft",
                 "authorization_code": "hidden-auth-code",
@@ -246,11 +260,14 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
     assert created.status == 200
     assert seen == {"imap": "hidden-auth-code", "smtp": "hidden-auth-code"}
     assert any(call[0] == "ID" for call in imap.calls)
-    assert store.get_secret("box") == "hidden-auth-code"
+    assert store.get_secret("126") == "hidden-auth-code"
+    assert "可存草稿" in client.text(created)
+    assert "http://127.0.0.1:8000/mcp" in client.text(created)
+    assert "不要反代控制台" in client.text(created)
     assert "hidden-auth-code" not in client.text(created)
     assert "hidden-auth-code" not in (tmp_path / "accounts.json").read_text(encoding="utf-8")
     assert b"hidden-auth-code" not in (tmp_path / "secrets.enc").read_bytes()
-    edit = client.get("/accounts/box/edit")
+    edit = client.get("/accounts/126/edit")
     assert "hidden-auth-code" not in client.text(edit)
     assert 'type="password"' in client.text(edit)
     outlook = client.post(
@@ -258,7 +275,6 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
         {
             "csrf": _csrf(client.text(edit)),
             "provider": "outlook",
-            "account_id": "ms",
             "address": "you@outlook.com",
             "mode": "readonly",
             "authorization_code": "should-not-save",
@@ -351,7 +367,8 @@ def test_token_is_shown_once(tmp_path: Path) -> None:
     body = client.text(shown)
     info = store.tokens()[0]
     reveal = body.split("class='reveal'", 1)[1]
-    token = reveal.split("<code>", 1)[1].split("</code>", 1)[0]
+    codes = re.findall(r"<code>(.*?)</code>", reveal)
+    token = next(item for item in codes if item.startswith("ink_"))
     assert token.startswith(info.prefix)
     assert store.authenticate_token(token).id == info.id
     assert token not in (tmp_path / "tokens.json").read_text(encoding="utf-8")
@@ -361,6 +378,40 @@ def test_token_is_shown_once(tmp_path: Path) -> None:
     assert store.authenticate_token(token) is None
     assert "已吊销" in client.text(revoked)
     assert info.prefix not in client.text(revoked)
+
+
+def test_delete_and_revoke_ask_before_they_change_anything(tmp_path: Path) -> None:
+    store = DataStore.open(tmp_path)
+    store.set_admin_password("correct-horse")
+    store.save_account(
+        build_account_record(account_id="qq", provider="qq", address="you@qq.com", mode="readonly"),
+        "hidden-auth-code",
+    )
+    _info, token = store.issue_token("家里的助手")
+    app = ConsoleApp(store, probe=lambda *args, **kwargs: None)
+    client = Client(app)
+    login = client.follow(client.get("/login"))
+    client.follow(
+        client.post("/login", {"csrf": _csrf(client.text(login)), "password": "correct-horse"})
+    )
+    confirm = client.get("/accounts/qq/delete")
+    assert confirm.status == 200
+    body = client.text(confirm)
+    assert "确定删除" in body
+    assert "you@qq.com" in body
+    assert 'class="danger"' in body or "class='danger'" in body
+    assert store.record("qq") is not None
+    gone = client.follow(client.post("/accounts/qq/delete", {"csrf": _csrf(body)}))
+    assert gone.status == 200
+    assert store.record("qq") is None
+    with pytest.raises(ConfigError):
+        store.get_secret("qq")
+    revoke_page = client.text(client.get(f"/tokens/{_info.id}/revoke"))
+    assert "确定吊销" in revoke_page
+    assert "家里的助手" in revoke_page
+    assert store.authenticate_token(token) is not None
+    client.follow(client.post(f"/tokens/{_info.id}/revoke", {"csrf": _csrf(revoke_page)}))
+    assert store.authenticate_token(token) is None
 
 
 def test_login_cookie_over_the_http_adapter(tmp_path: Path) -> None:
@@ -378,7 +429,7 @@ def test_login_cookie_over_the_http_adapter(tmp_path: Path) -> None:
         assert response.status == 200
         assert "HttpOnly" in cookie
         assert "SameSite=Lax" in cookie
-        assert "登录 / Sign in" in body
+        assert "<h1>登录</h1>" in body
     finally:
         server.shutdown()
         server.server_close()

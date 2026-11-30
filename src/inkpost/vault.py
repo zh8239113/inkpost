@@ -100,6 +100,28 @@ class TokenInfo:
     created: str
 
 
+def allocate_account_id(provider: str, address: str, taken: set[str]) -> str:
+    """Pick 126 / qq / a domain, then 126-2, 126-3 when that id is already used."""
+    base = _id_base(provider, address)
+    used = {item.casefold() for item in taken}
+    candidate = base
+    number = 2
+    while candidate.casefold() in used:
+        candidate = f"{base}-{number}"
+        number += 1
+        if number > 1000:
+            raise ValidationError("无法分配账号编号")
+    return candidate
+
+
+def _id_base(provider: str, address: str) -> str:
+    if provider in {"126", "163", "qq"}:
+        return provider
+    domain = address.split("@", 1)[1].strip().lower() if "@" in address else ""
+    cleaned = "".join(ch for ch in domain if ch.isalnum() or ch in "._-")
+    return cleaned or "custom"
+
+
 def build_account_record(
     *,
     account_id: str,
@@ -276,6 +298,11 @@ class DataStore:
             current = self._read_records()
             secrets = self._read_secrets()
             exists = any(item.id == record.id for item in current)
+            for item in current:
+                if item.id != record.id and item.id.casefold() == record.id.casefold():
+                    raise ValidationError(
+                        f"编号 {record.id} 和已有的 {item.id} 只差大小写，请换一个"
+                    )
             if not exists and secret is None:
                 raise ConfigError(f"account {record.id} has no authorization code")
             if not exists and len(current) >= _MAX_ACCOUNTS:

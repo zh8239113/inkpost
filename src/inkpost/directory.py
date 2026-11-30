@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from inkpost.config import Account, AppConfig
+from inkpost.config import Account, AppConfig, resolve_account
 from inkpost.errors import ConfigError
 from inkpost.vault import DataStore
 
@@ -14,21 +14,21 @@ class AccountDirectory:
 
     def accounts(self) -> tuple[Account, ...]:
         merged = list(self.config.accounts)
-        seen = {item.id for item in merged}
+        seen = {item.id.casefold(): item.id for item in merged}
         if self.store is not None:
             for item in self.store.account_models():
-                if item.id in seen:
-                    raise ConfigError(
-                        f"duplicate account id {item.id!r} is in both config.toml "
-                        "and the console store"
-                    )
+                folded = item.id.casefold()
+                if folded in seen:
+                    previous = seen[folded]
+                    if previous == item.id:
+                        raise ConfigError(
+                            f"duplicate account id {item.id!r} is in both config.toml "
+                            "and the console store"
+                        )
+                    raise ConfigError(f"编号 {item.id} 和已有的 {previous} 只差大小写，请换一个")
                 merged.append(item)
-                seen.add(item.id)
+                seen[folded] = item.id
         return tuple(merged)
 
     def account(self, account_id: str) -> Account:
-        matches = [item for item in self.accounts() if item.id == account_id]
-        if not matches:
-            known = ", ".join(item.id for item in self.accounts()) or "(none)"
-            raise ConfigError(f"unknown account {account_id!r}; configured accounts: {known}")
-        return matches[0]
+        return resolve_account(self.accounts(), account_id)

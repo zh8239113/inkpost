@@ -422,6 +422,34 @@ def test_list_accounts_has_no_secrets(
     assert secret not in str(listed)
 
 
+def test_account_argument_accepts_id_or_address_without_migrating(
+    secret: str, fake_imap: FakeImap, fake_smtp: FakeSmtp
+) -> None:
+    service = _service(fake_imap, fake_smtp)
+    assert service.list_folders("box")["ok"] is True
+    assert service.list_folders("BOX")["ok"] is True
+    assert service.list_folders("You@126.com")["ok"] is True
+    with pytest.raises(ValidationError, match="unknown account"):
+        service.list_folders("missing@126.com")
+
+    first = make_account(id="personal-126", address="you@126.com")
+    second = make_account(id="other-126", address="YOU@126.com")
+    shared = MailService(
+        make_config(accounts=(first, second)),
+        imap_factory=lambda _account: fake_imap,
+        smtp_factory=lambda _account: fake_smtp,
+    )
+    with pytest.raises(ValidationError, match="对应多个账号"):
+        shared.list_folders("you@126.com")
+    assert shared.list_folders("personal-126")["account"] == "personal-126"
+    assert shared.list_folders("OTHER-126")["account"] == "other-126"
+    qq = make_account(id="qq", address="a@qq.com", provider="qq", requires_id=False)
+    upper = make_account(id="QQ", address="b@qq.com", provider="qq", requires_id=False)
+    mixed = make_config(accounts=(qq, upper))
+    assert mixed.account("qq").id == "qq"
+    assert mixed.account("QQ").id == "QQ"
+
+
 def test_local_search_matches_gbk_extension_and_8bit_subject(secret: str) -> None:
     fake = FakeImap()
     encoded = "=?gb2312?B?" + base64.b64encode("朱镕基".encode("gbk")).decode("ascii") + "?="

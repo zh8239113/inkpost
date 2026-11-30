@@ -98,11 +98,37 @@ class AppConfig:
     allowed_dir: Path = _DEFAULT_ALLOWED
 
     def account(self, account_id: str) -> Account:
-        for item in self.accounts:
-            if item.id == account_id:
-                return item
-        known = ", ".join(item.id for item in self.accounts) or "(none)"
-        raise ConfigError(f"unknown account {account_id!r}; configured accounts: {known}")
+        return resolve_account(self.accounts, account_id)
+
+
+def resolve_account(accounts: tuple[Account, ...] | list[Account], query: str) -> Account:
+    """Find an account by id or by full email address. Both comparisons ignore case.
+
+    Existing ids are unchanged. If one address is shared by several accounts, say so
+    and name the ids instead of picking one.
+    """
+    known = ", ".join(item.id for item in accounts) or "(none)"
+    if not isinstance(query, str) or not query.strip():
+        raise ConfigError(f"unknown account {query!r}; configured accounts: {known}")
+    text = query.strip()
+    if "@" in text:
+        matches = [item for item in accounts if item.address.casefold() == text.casefold()]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            ids = "、".join(item.id for item in matches)
+            raise ConfigError(f"邮箱 {text} 对应多个账号（{ids}），请改用编号")
+        raise ConfigError(f"unknown account {text!r}; configured accounts: {known}")
+    exact = [item for item in accounts if item.id == text]
+    if len(exact) == 1:
+        return exact[0]
+    matches = [item for item in accounts if item.id.casefold() == text.casefold()]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        ids = "、".join(item.id for item in matches)
+        raise ConfigError(f"编号 {text} 对应多个账号（{ids}），请改用完整邮箱地址")
+    raise ConfigError(f"unknown account {text!r}; configured accounts: {known}")
 
 
 def resolve_password(account: Account) -> str:
@@ -156,14 +182,19 @@ def load_config(path: str | Path) -> AppConfig:
     if not isinstance(accounts_raw, list) or not accounts_raw:
         raise ConfigError("at least one [[accounts]] entry is required")
     accounts: list[Account] = []
-    seen: set[str] = set()
+    seen: dict[str, str] = {}
     for index, entry in enumerate(accounts_raw):
         if not isinstance(entry, dict):
             raise ConfigError(f"accounts[{index}] must be a table")
         accounts.append(_account(entry, index))
-        if accounts[-1].id in seen:
-            raise ConfigError(f"duplicate account id {accounts[-1].id!r}")
-        seen.add(accounts[-1].id)
+        account_id = accounts[-1].id
+        folded = account_id.casefold()
+        if folded in seen:
+            previous = seen[folded]
+            if previous == account_id:
+                raise ConfigError(f"duplicate account id {account_id!r}")
+            raise ConfigError(f"编号 {account_id} 和已有的 {previous} 只差大小写，请换一个")
+        seen[folded] = account_id
     return AppConfig(
         accounts=tuple(accounts),
         features=Features(send_email=send_email),

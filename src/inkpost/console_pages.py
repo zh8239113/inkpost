@@ -9,63 +9,83 @@ from inkpost.vault import AccountRecord, TokenInfo
 _GUIDES: tuple[dict[str, str], ...] = (
     {
         "id": "126",
-        "title": "网易 126",
+        "title": "126 邮箱怎么获取授权码",
         "href": "https://mail.126.com/",
-        "link": "打开 mail.126.com",
+        "link": "打开 126 邮箱",
         "body": (
             "<ol>"
-            "<li>登录 <a href='https://mail.126.com/'>mail.126.com</a>。</li>"
-            "<li>设置 → POP3/SMTP/IMAP，开启 IMAP/SMTP。</li>"
-            "<li>按页面提示用短信设置客户端授权码。授权码不是网页登录密码。</li>"
-            "<li>Sign in at mail.126.com, open Settings → POP3/SMTP/IMAP, turn IMAP/SMTP on, "
-            "and create a client authorization code.</li>"
-            "<li>服务器 / servers: imap.126.com:993 and smtp.126.com:465, implicit TLS.</li>"
+            "<li>登录 <a href='https://mail.126.com/' target='_blank' "
+            "rel='noopener noreferrer'>mail.126.com</a>。</li>"
+            "<li>进入「设置」→「POP3/SMTP/IMAP」。</li>"
+            "<li>开启 IMAP/SMTP 服务。</li>"
+            "<li>按页面提示用短信设置<strong>客户端授权码</strong>。"
+            "把这串授权码填到下面的「授权码」一栏，不是网页登录密码。</li>"
             "</ol>"
         ),
     },
     {
         "id": "163",
-        "title": "网易 163",
+        "title": "163 邮箱怎么获取授权码",
         "href": "https://mail.163.com/",
-        "link": "打开 mail.163.com",
+        "link": "打开 163 邮箱",
         "body": (
             "<ol>"
-            "<li>登录 <a href='https://mail.163.com/'>mail.163.com</a>。</li>"
-            "<li>设置 → POP3/SMTP/IMAP，开启 IMAP/SMTP，用短信设置客户端授权码。</li>"
-            "<li>Sign in at mail.163.com and create a client authorization code "
-            "the same way as 126.</li>"
-            "<li>服务器 / servers: imap.163.com:993 and smtp.163.com:465, implicit TLS.</li>"
+            "<li>登录 <a href='https://mail.163.com/' target='_blank' "
+            "rel='noopener noreferrer'>mail.163.com</a>。</li>"
+            "<li>进入「设置」→「POP3/SMTP/IMAP」，开启 IMAP/SMTP。</li>"
+            "<li>按页面提示用短信设置<strong>客户端授权码</strong>。"
+            "把这串授权码填到下面的「授权码」一栏，不是网页登录密码。</li>"
             "</ol>"
         ),
     },
     {
         "id": "qq",
-        "title": "QQ 邮箱",
+        "title": "QQ 邮箱怎么获取授权码",
         "href": "https://mail.qq.com/",
-        "link": "打开 mail.qq.com",
+        "link": "打开 QQ 邮箱",
         "body": (
             "<ol>"
-            "<li>登录 <a href='https://mail.qq.com/'>mail.qq.com</a>。</li>"
-            "<li>设置 → 账号与安全，开启 IMAP/SMTP，生成授权码（短信验证）。</li>"
-            "<li>说明：<a href='https://service.mail.qq.com/detail/0/75'>"
-            "QQ 邮箱 IMAP 帮助</a>。</li>"
-            "<li>Sign in at mail.qq.com → Settings → Account &amp; Security, enable IMAP/SMTP, "
-            "and generate an authorization code.</li>"
-            "<li>服务器 / servers: imap.qq.com:993 and smtp.qq.com:465, implicit TLS.</li>"
+            "<li>登录 <a href='https://mail.qq.com/' target='_blank' "
+            "rel='noopener noreferrer'>mail.qq.com</a>。</li>"
+            "<li>进入「设置」→「账号与安全」，开启 IMAP/SMTP。</li>"
+            "<li>用短信生成授权码。"
+            "<a href='https://service.mail.qq.com/detail/0/75' "
+            "target='_blank' rel='noopener noreferrer'>查看 QQ 邮箱说明</a>。</li>"
+            "<li>把生成的授权码填到下面的「授权码」一栏，不是 QQ 密码。</li>"
             "</ol>"
         ),
     },
     {
         "id": "custom",
-        "title": "自定义 / Custom",
+        "title": "其他邮箱",
         "href": "",
         "link": "",
         "body": (
-            "<p>填写 IMAP 和 SMTP 主机。端口默认 993 / 465，隐式 TLS。"
-            " Fill in the IMAP and SMTP hosts. Ports default to 993 and 465, implicit TLS.</p>"
+            "<p>向邮箱服务商要客户端授权码或专用密码，不是网页登录密码。"
+            "收信、发信服务器填在下方「高级设置」里，端口一般是 993 和 465。</p>"
         ),
     },
 )
+
+_PROVIDERS = (
+    ("126", "126 邮箱"),
+    ("163", "163 邮箱"),
+    ("qq", "QQ 邮箱"),
+    ("custom", "其他邮箱"),
+)
+_MODES = (
+    ("readonly", "只读", "只能搜索、阅读"),
+    ("draft", "可存草稿", "还能标记、移到垃圾箱、存草稿，不能发信"),
+    ("full", "可发信", "在可存草稿之外，还可以发信"),
+)
+_PLACEHOLDERS = {
+    "126": "yourname@126.com",
+    "163": "yourname@163.com",
+    "qq": "yourname@qq.com",
+    "custom": "name@example.com",
+}
+_MODE_LABEL = {value: label for value, label, _hint in _MODES}
+_PROVIDER_LABEL = dict(_PROVIDERS)
 
 
 def esc(value: object) -> str:
@@ -76,14 +96,15 @@ def render_login(*, csrf: str, error: str | None) -> str:
     return _layout(
         "登录",
         f"""
-        <h1>登录 / Sign in</h1>
+        <h1>登录</h1>
         {_error(error)}
         <form method="post" action="/login" autocomplete="off">
           {_csrf(csrf)}
-          <label>管理员口令 / Admin password
+          <label>管理员口令
             <input type="password" name="password" required autocomplete="current-password">
           </label>
-          <button type="submit">登录 / Sign in</button>
+          <p class="hint">这是打开控制台的口令，不是邮箱密码。</p>
+          <button type="submit">登录</button>
         </form>
         """,
     )
@@ -93,26 +114,25 @@ def render_setup(*, csrf: str, error: str | None) -> str:
     return _layout(
         "设置口令",
         f"""
-        <h1>设置管理员口令 / Set the admin password</h1>
-        <p class="hint">只保存哈希。口令至少 8 位。会话 cookie 是 HttpOnly、SameSite=Lax，
-        不设 Secure，因为控制台走局域网明文 HTTP。</p>
-        <p class="hint">一次性设置码打印在启动控制台的终端日志里，不会出现在本页。
-        The one-time setup code was printed in the server log. It is not shown here.</p>
+        <h1>设置管理员口令</h1>
+        <p class="hint">口令至少 8 位。只保存加密后的结果，页面上不会再显示。</p>
+        <p class="hint">一次性设置码打印在启动控制台的终端里，不会出现在本页。</p>
         {_error(error)}
         <form method="post" action="/setup" autocomplete="off">
           {_csrf(csrf)}
-          <label>设置码 / Setup code
+          <label>设置码
             <input name="setup_code" required autocomplete="off" spellcheck="false">
           </label>
-          <label>口令 / Password
+          <p class="hint">把终端里那一串设置码填在这里。</p>
+          <label>口令
             <input type="password" name="password" required minlength="8"
               autocomplete="new-password">
           </label>
-          <label>再输入一次 / Confirm
+          <label>再输入一次
             <input type="password" name="confirm" required minlength="8"
               autocomplete="new-password">
           </label>
-          <button type="submit">保存并进入 / Save and continue</button>
+          <button type="submit">保存并进入</button>
         </form>
         """,
     )
@@ -123,44 +143,50 @@ def render_home(
     csrf: str,
     accounts: tuple[AccountRecord, ...],
     tokens: tuple[TokenInfo, ...],
-    flashes: list[tuple[str, str]],
+    flashes: list[tuple],
     reveal: str | None,
+    mcp_url: str,
+    send_email: bool,
 ) -> str:
-    rows = "\n".join(_account_row(item, csrf) for item in accounts) or (
-        "<tr><td colspan='6' class='hint'>还没有账号。 / No accounts yet.</td></tr>"
+    rows = "\n".join(_account_row(item, csrf, send_email=send_email) for item in accounts) or (
+        "<tr><td colspan='5' class='hint'>还没有账号。</td></tr>"
     )
-    token_rows = "\n".join(_token_row(item, csrf) for item in tokens) or (
-        "<tr><td colspan='4' class='hint'>还没有 token。 / No tokens yet.</td></tr>"
+    token_rows = "\n".join(_token_row(item) for item in tokens) or (
+        "<tr><td colspan='4' class='hint'>还没有令牌。</td></tr>"
     )
     return _layout(
         "控制台",
         f"""
         {_toolbar(csrf)}
         {_flashes(flashes)}
-        {_reveal(reveal)}
+        {_reveal(reveal, mcp_url)}
         <section>
           <div class="row">
-            <h1>账号 / Accounts</h1>
-            <a class="button" href="/accounts/new">添加账号 / Add account</a>
+            <h1>邮箱账号</h1>
+            <a class="button" href="/accounts/new">添加账号</a>
           </div>
           <table>
-            <thead><tr><th>账号</th><th>地址</th><th>类型</th><th>权限</th><th>状态</th><th></th></tr></thead>
+            <thead><tr><th>邮箱地址</th><th>类型</th><th>权限</th><th>状态</th><th></th></tr></thead>
             <tbody>{rows}</tbody>
           </table>
         </section>
         <section>
-          <h2>MCP token</h2>
-          <p class="hint">HTTP <code>/mcp</code> 必须带 <code>Authorization: Bearer</code>。
-          完整 token 只显示一次，这里只留前缀和哈希。stdio 不需要 token。</p>
-          <form method="post" action="/tokens" class="inline">
+          <h2>连接 AI 助手的令牌</h2>
+          <p class="hint">在 AI 助手（例如 Grok）里添加 MCP 服务器。地址填
+          <code>{esc(mcp_url)}</code>，注意这是 MCP 的端口，不是控制台的端口。
+          如果给 MCP 配了 HTTPS 域名，就填 <code>https://你的域名/mcp</code>。
+          认证方式选 Bearer token，填下面生成的令牌。完整令牌只显示一次。
+          不再使用时，点「吊销」并确认。只给 MCP 端口做反向代理，不要反代控制台。</p>
+          <form method="post" action="/tokens">
             {_csrf(csrf)}
-            <label>名称 / Label
-              <input name="label" maxlength="40" placeholder="grok">
+            <label>名称
+              <input name="label" maxlength="40" placeholder="例如：家里的 Grok">
             </label>
-            <button type="submit">生成 / Create</button>
+            <p class="hint">只是方便你辨认，例如这台手机或这个机器人。</p>
+            <button type="submit">生成令牌</button>
           </form>
           <table>
-            <thead><tr><th>名称</th><th>前缀</th><th>创建</th><th></th></tr></thead>
+            <thead><tr><th>名称</th><th>开头</th><th>创建时间</th><th></th></tr></thead>
             <tbody>{token_rows}</tbody>
           </table>
         </section>
@@ -173,6 +199,8 @@ def render_account_form(
     csrf: str,
     editing: bool,
     error: str | None,
+    detail: str | None = None,
+    send_email: bool = True,
     provider: str,
     account_id: str,
     address: str,
@@ -183,34 +211,35 @@ def render_account_form(
     smtp_port: str,
 ) -> str:
     action = f"/accounts/{esc(account_id)}" if editing else "/accounts"
-    title = "编辑账号 / Edit account" if editing else "添加账号 / Add account"
-    id_field = (
-        f"<p>id <code>{esc(account_id)}</code></p>"
-        f"<input type='hidden' name='account_id' value='{esc(account_id)}'>"
+    title = "编辑账号" if editing else "添加账号"
+    number = (
+        f"<p>编号 <code>{esc(account_id)}</code></p>"
+        "<p class='hint'>编号是自动生成的。调用工具时也可以直接填完整邮箱地址。</p>"
         if editing
-        else (
-            "<label>id <input name='account_id' required value='"
-            + esc(account_id)
-            + "' autocomplete='off'></label>"
-        )
+        else ""
     )
     code_hint = (
-        "留空表示不修改。不会回显已保存的授权码。 / "
-        "Leave blank to keep the saved code. It is never shown."
+        "留空表示不修改。页面不会显示已经保存的授权码。"
         if editing
-        else "只在 IMAP 和 SMTP 都登录成功后保存。 / Saved only after IMAP and SMTP both accept it."
+        else "收信和发信都验证成功后才会保存。"
     )
     required = "" if editing else " required"
     options = "\n".join(
-        f"<option value='{item}'{' selected' if item == provider else ''}>{item}</option>"
-        for item in ("126", "163", "qq", "custom")
+        f"<option value='{value}'{' selected' if value == provider else ''}>{esc(label)}</option>"
+        for value, label in _PROVIDERS
     )
-    modes = "\n".join(
-        f"<option value='{item}'{' selected' if item == mode else ''}>{item}</option>"
-        for item in ("readonly", "draft", "full")
-    )
+    mode_bits: list[str] = []
+    for value, label, hint in _MODES:
+        if value == "full" and not send_email:
+            hint = (
+                "在可存草稿之外，还可以发信。现在发信功能未开启，选了也发不出去。"
+                "要发信，需要在配置文件里设置 [features] send_email = true 后重启。"
+            )
+        mode_bits.append(_mode_choice(value, label, hint, mode))
+    modes = "\n".join(mode_bits)
     guides = "\n".join(_guide(item, provider) for item in _GUIDES)
-    custom_hidden = "" if provider == "custom" else " hidden"
+    advanced_hidden = "" if provider == "custom" else " hidden"
+    placeholder = _PLACEHOLDERS.get(provider, "name@example.com")
     outlook = "" if editing else _outlook()
     return _layout(
         title,
@@ -218,45 +247,70 @@ def render_account_form(
         {_toolbar(csrf)}
         {outlook}
         <h1>{title}</h1>
-        {_error(error)}
+        {_error(error, detail)}
         <form method="post" action="{action}" autocomplete="off">
           {_csrf(csrf)}
-          <label>类型 / Provider
+          {number}
+          <label>邮箱类型
             <select name="provider" id="provider">{options}</select>
           </label>
+          <p class="hint">选择邮箱服务商。126、163、QQ 的服务器不用自己填。</p>
           {guides}
-          {id_field}
-          <label>地址 / Address
-            <input name="address" type="email" required value="{esc(address)}" autocomplete="off">
+          <label>邮箱地址
+            <input id="address" name="address" type="email" required
+              value="{esc(address)}" placeholder="{esc(placeholder)}" autocomplete="off">
           </label>
-          <label>权限 / Mode
-            <select name="mode">{modes}</select>
-          </label>
-          <div data-custom-field{custom_hidden}>
-            <label>IMAP host <input name="imap_host" value="{esc(imap_host)}"></label>
-            <label>IMAP port <input name="imap_port" value="{esc(imap_port)}"></label>
-            <label>SMTP host <input name="smtp_host" value="{esc(smtp_host)}"></label>
-            <label>SMTP port <input name="smtp_port" value="{esc(smtp_port)}"></label>
-          </div>
-          <label>授权码 / Authorization code
+          <p class="hint">用来登录这个邮箱的完整地址，例如 yourname@126.com。</p>
+          <label>授权码
             <input type="password" name="authorization_code" autocomplete="off"
               spellcheck="false"{required}>
           </label>
-          <p class="hint">{code_hint}</p>
-          <button type="submit">保存 / Save</button>
+          <p class="hint">不是登录密码。{code_hint}</p>
+          <fieldset>
+            <legend>权限</legend>
+            {modes}
+          </fieldset>
+          <div id="advanced"{advanced_hidden}>
+            <h2>高级设置</h2>
+            <p class="hint">126、163、QQ 的服务器已经内置，不用填。
+            只有选「其他邮箱」时才需要填写。</p>
+            <label>收信服务器
+              <input name="imap_host" value="{esc(imap_host)}" placeholder="imap.example.com">
+            </label>
+            <p class="hint">收信服务器的主机名。其他邮箱常用 993 端口。</p>
+            <label>收信端口
+              <input name="imap_port" value="{esc(imap_port)}" inputmode="numeric">
+            </label>
+            <p class="hint">填 1 到 65535 的数字。</p>
+            <label>发信服务器
+              <input name="smtp_host" value="{esc(smtp_host)}" placeholder="smtp.example.com">
+            </label>
+            <p class="hint">发信服务器的主机名。其他邮箱常用 465 端口。</p>
+            <label>发信端口
+              <input name="smtp_port" value="{esc(smtp_port)}" inputmode="numeric">
+            </label>
+          </div>
+          <button type="submit">保存</button>
         </form>
         <script>
         (function () {{
           var select = document.getElementById("provider");
+          var address = document.getElementById("address");
+          var advanced = document.getElementById("advanced");
+          var examples = {{
+            "126": "yourname@126.com",
+            "163": "yourname@163.com",
+            "qq": "yourname@qq.com",
+            "custom": "name@example.com"
+          }};
           if (!select) return;
           function sync() {{
             var value = select.value;
             document.querySelectorAll("[data-guide]").forEach(function (node) {{
               node.hidden = node.getAttribute("data-guide") !== value;
             }});
-            document.querySelectorAll("[data-custom-field]").forEach(function (node) {{
-              node.hidden = value !== "custom";
-            }});
+            if (address && examples[value]) address.placeholder = examples[value];
+            if (advanced) advanced.hidden = value !== "custom";
           }}
           select.addEventListener("change", sync);
           sync();
@@ -266,12 +320,19 @@ def render_account_form(
     )
 
 
+def _mode_choice(value: str, label: str, hint: str, selected: str) -> str:
+    checked = " checked" if value == selected else ""
+    return (
+        f"<label class='choice'><input type='radio' name='mode' value='{value}'{checked}>"
+        f"<span>{esc(label)}</span><small>{esc(hint)}</small></label>"
+    )
+
+
 def _outlook() -> str:
     return """
     <section class="outlook">
-      <button type="button" disabled>登录微软 / Sign in with Microsoft</button>
-      <p class="hint">占位按钮。阶段二才会做 Outlook / OAuth，当前不会连接微软。
-      Placeholder only. Outlook sign-in is Stage 2 and does not contact Microsoft.</p>
+      <button type="button" disabled>登录微软</button>
+      <p class="hint">微软邮箱登录还没做好，点这个按钮不会连接微软。</p>
     </section>
     """
 
@@ -280,69 +341,106 @@ def _guide(item: dict[str, str], selected: str) -> str:
     hidden = "" if item["id"] == selected else " hidden"
     link = ""
     if item["href"]:
-        link = f"<p><a href='{esc(item['href'])}'>{esc(item['link'])}</a></p>"
+        link = (
+            f"<p><a href='{esc(item['href'])}' target='_blank' "
+            f"rel='noopener noreferrer'>{esc(item['link'])}</a></p>"
+        )
     return (
         f"<section class='guide' data-guide='{esc(item['id'])}'{hidden}>"
         f"<h2>{esc(item['title'])}</h2>{link}{item['body']}</section>"
     )
 
 
-def _account_row(item: AccountRecord, csrf: str) -> str:
+def _account_row(item: AccountRecord, csrf: str, *, send_email: bool) -> str:
     failed = item.status == "auth_failed"
     row_class = " class='is-failed'" if failed else ""
     if failed:
-        status = "<span class='is-failed'>授权失败 / authorization failed</span>"
+        status = "<span class='is-failed'>授权失败</span>"
     elif item.status == "ok":
-        status = "正常 / ok"
+        status = "正常"
     else:
-        status = "未检测 / unknown"
+        status = "未检测"
     retest = (
         f"<form method='post' action='/accounts/{esc(item.id)}/retest' class='inline'>"
-        f"{_csrf(csrf)}<button type='submit'>重新测试 / Retest</button></form>"
+        f"{_csrf(csrf)}<button type='submit'>重新测试</button></form>"
     )
-    delete = (
-        f"<form method='post' action='/accounts/{esc(item.id)}/delete' class='inline'>"
-        f"{_csrf(csrf)}<button type='submit'>删除 / Delete</button></form>"
-    )
+    delete = f"<a class='danger' href='/accounts/{esc(item.id)}/delete'>删除</a>"
+    kind = _PROVIDER_LABEL.get(item.provider, item.provider)
+    permission = _MODE_LABEL.get(item.mode, item.mode)
+    if item.mode == "full" and not send_email:
+        permission = "可发信（总开关未开）"
     return (
         f"<tr{row_class}>"
-        f"<td><a href='/accounts/{esc(item.id)}/edit'>{esc(item.id)}</a></td>"
-        f"<td>{esc(item.address)}</td><td>{esc(item.provider)}</td><td>{esc(item.mode)}</td>"
+        f"<td><a href='/accounts/{esc(item.id)}/edit'>{esc(item.address)}</a>"
+        f"<div class='hint'>编号 {esc(item.id)}</div></td>"
+        f"<td>{esc(kind)}</td><td>{esc(permission)}</td>"
         f"<td>{status}</td><td class='actions'>{retest}{delete}</td></tr>"
     )
 
 
-def _token_row(item: TokenInfo, csrf: str) -> str:
-    revoke = (
-        f"<form method='post' action='/tokens/{esc(item.id)}/revoke' class='inline'>"
-        f"{_csrf(csrf)}<button type='submit'>吊销 / Revoke</button></form>"
-    )
+def _token_row(item: TokenInfo) -> str:
+    revoke = f"<a class='danger' href='/tokens/{esc(item.id)}/revoke'>吊销</a>"
     return (
         f"<tr><td>{esc(item.label)}</td><td><code>{esc(item.prefix)}…</code></td>"
         f"<td>{esc(item.created)}</td><td>{revoke}</td></tr>"
     )
 
 
-def _reveal(token: str | None) -> str:
+def _reveal(token: str | None, mcp_url: str) -> str:
     if not token:
         return ""
     return (
-        "<section class='reveal'><h2>MCP token</h2>"
-        "<p>复制保存。刷新或离开后不能再查看。 / Copy it now. It will not be shown again.</p>"
+        "<section class='reveal'><h2>请立刻复制这个令牌</h2>"
+        f"<p>MCP 地址：<code>{esc(mcp_url)}</code></p>"
+        "<p>如果给 MCP 配了 HTTPS 域名，地址用 <code>https://你的域名/mcp</code>。</p>"
+        "<p>只显示这一次。刷新或离开后不能再查看。把它填进 AI 助手的 Bearer token。</p>"
         f"<code>{esc(token)}</code></section>"
     )
 
 
-def _flashes(items: list[tuple[str, str]]) -> str:
-    return "".join(
-        f"<p class='flash {esc(kind)}' role='status'>{esc(text)}</p>" for kind, text in items
-    )
+def _flashes(items: list[tuple]) -> str:
+    blocks: list[str] = []
+    for item in items:
+        kind, text = item[0], item[1]
+        detail = item[2] if len(item) > 2 else None
+        blocks.append(f"<p class='flash {esc(kind)}' role='status'>{esc(text)}</p>")
+        blocks.append(_detail(detail))
+    return "".join(blocks)
 
 
-def _error(message: str | None) -> str:
+def _error(message: str | None, detail: str | None = None) -> str:
     if not message:
         return ""
-    return f"<p class='error' role='alert'>{esc(message)}</p>"
+    return f"<p class='error' role='alert'>{esc(message)}</p>{_detail(detail)}"
+
+
+def _detail(detail: str | None) -> str:
+    if not detail:
+        return ""
+    return f"<details class='tech'><summary>技术详情</summary><pre>{esc(detail)}</pre></details>"
+
+
+def render_confirm(
+    *,
+    csrf: str,
+    title: str,
+    message: str,
+    action: str,
+    confirm_label: str,
+) -> str:
+    return _layout(
+        title,
+        f"""
+        {_toolbar(csrf)}
+        <h1>{esc(title)}</h1>
+        <p>{esc(message)}</p>
+        <form method="post" action="{esc(action)}">
+          {_csrf(csrf)}
+          <button class="danger" type="submit">{esc(confirm_label)}</button>
+          <a class="button quiet" href="/">取消</a>
+        </form>
+        """,
+    )
 
 
 def _csrf(token: str) -> str:
@@ -351,9 +449,9 @@ def _csrf(token: str) -> str:
 
 def _toolbar(csrf: str) -> str:
     return (
-        "<nav><a href='/'>账号 / Accounts</a>"
+        "<nav><a href='/'>邮箱账号</a>"
         f"<form method='post' action='/logout' class='inline'>{_csrf(csrf)}"
-        "<button type='submit'>退出 / Log out</button></form></nav>"
+        "<button type='submit'>退出</button></form></nav>"
     )
 
 
@@ -377,7 +475,7 @@ header {{
   display: flex; justify-content: space-between;
   align-items: baseline; padding: 24px 0 8px;
 }}
-header a {{ color: #7c2d12; font-weight: 700; text-decoration: none; letter-spacing: 0.04em; }}
+header a {{ color: #7c2d12; font-weight: 700; text-decoration: none; }}
 nav {{ display: flex; gap: 16px; align-items: center; }}
 main {{ padding-bottom: 48px; }}
 h1 {{ font-size: 1.6rem; margin: 0 0 12px; }}
@@ -387,6 +485,13 @@ section {{
   padding: 16px 18px; margin: 16px 0;
 }}
 label {{ display: block; margin: 12px 0; font-size: 0.92rem; }}
+.choice {{ border: 1px solid #e6dfd2; border-radius: 8px; padding: 8px 10px; }}
+.choice input {{ width: auto; display: inline-block; margin: 0 8px 0 0; }}
+.choice small {{ display: block; margin: 4px 0 0 24px; color: #57534e; font-weight: 400; }}
+fieldset {{ border: 0; margin: 12px 0; padding: 0; }}
+legend {{ font-size: 0.92rem; margin-bottom: 8px; }}
+details {{ margin: 16px 0; }}
+summary {{ cursor: pointer; font-weight: 700; }}
 input, select {{
   display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
   border: 1px solid #d6d0c4; border-radius: 8px; background: #fff; font: inherit;
@@ -411,14 +516,18 @@ tr.is-failed td, .is-failed {{ color: #9f1239; font-weight: 700; }}
 .reveal code {{ display: block; padding: 10px; background: #fff; word-break: break-all; }}
 .row {{ display: flex; justify-content: space-between; gap: 12px; align-items: center; }}
 .inline {{ display: inline; }}
-.actions form {{ display: inline; margin-right: 6px; }}
+.actions form {{ display: inline; margin-right: 18px; }}
 .actions button {{ background: transparent; color: #7c2d12; padding: 0; }}
+a.danger, button.danger {{
+  color: #9f1239; background: transparent; font-weight: 700; margin-left: 12px;
+}}
+a.quiet {{ margin-left: 12px; background: transparent; color: #7c2d12; }}
 .guide a {{ color: #7c2d12; }}
 [hidden] {{ display: none !important; }}
 </style>
 </head>
 <body>
-<header><a href="/">Inkpost</a><span>账号控制台 / Console</span></header>
+<header><a href="/">Inkpost</a><span>账号控制台</span></header>
 <main>
 {body}
 </main>

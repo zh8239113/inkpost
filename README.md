@@ -317,6 +317,10 @@ docker compose -f docker-compose.example.yml up --build
 
 Docker Desktop（macOS/Windows）、rootless Docker、经 `docker-proxy` 转发的连接，以及前面再挂一层反向代理时，进程看到的来源地址往往是私网网关（例如 `172.17.0.1` 或 `192.168.65.1`），不是真实客户端。控制台不读取 `X-Forwarded-For`。这种部署下，应用层的「只允许局域网」检查会把公网请求当成私网请求放行，不能依赖它。把控制台端口绑在宿主机的局域网 IP 上，而不是 `0.0.0.0`。
 
+只给 MCP 端口做反向代理，不要反代控制台端口。控制台请用局域网 IP 直接打开。反代控制台会让所有人看起来都来自私网，登录限速也会算到代理那一个地址上，连续输错几次就能把管理员锁在门外。
+
+Reverse-proxy the MCP port only. Do not put the console behind a reverse proxy. Open the console directly on the LAN IP. A proxy makes every visitor look private, and failed logins then share one rate-limit bucket.
+
 On Docker Desktop (macOS/Windows), rootless Docker, connections forwarded by `docker-proxy`, or behind a reverse proxy, the process often sees a private gateway address (for example `172.17.0.1` or `192.168.65.1`) instead of the real client. The console does not read `X-Forwarded-For`. In those setups the in-app LAN check treats public clients as private and must not be relied on. Bind the console port to the host's LAN address, not `0.0.0.0`.
 
 ## 开发 / Development

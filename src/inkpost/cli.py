@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from inkpost import __version__
-from inkpost.config import AppConfig, Features, load_config
+from inkpost.config import Account, AppConfig, Features, load_config
 from inkpost.console import ConsoleApp
 from inkpost.directory import AccountDirectory
 from inkpost.errors import InkpostError
@@ -18,7 +18,12 @@ from inkpost.probe import probe_account
 from inkpost.safety import reject_header_injection, scrub
 from inkpost.server import build_server
 from inkpost.service import MailService
-from inkpost.vault import apply_admin_env, build_account_record, open_data_store
+from inkpost.vault import (
+    allocate_account_id,
+    apply_admin_env,
+    build_account_record,
+    open_data_store,
+)
 
 _DEFAULT_ALLOWED = Path("~/.config/inkpost/attachments")
 
@@ -45,6 +50,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="console bind address; same role as --host, for example 0.0.0.0 or a LAN IP",
     )
     console.add_argument("--port", type=int, default=8080)
+    console.add_argument("--mcp-host", default="127.0.0.1")
+    console.add_argument("--mcp-port", type=int, default=8000)
     console.add_argument("--data-dir", default=None)
     console.add_argument("--config", default=None)
     console.add_argument(
@@ -69,7 +76,9 @@ def build_parser() -> argparse.ArgumentParser:
     account = sub.add_parser("account", help="manage console accounts")
     account_sub = account.add_subparsers(dest="account_command", required=True)
     add = account_sub.add_parser("add", help="store an authorization code")
-    add.add_argument("--id", required=True)
+    add.add_argument(
+        "--id", default=None, help="optional; otherwise chosen from the provider or domain"
+    )
     add.add_argument("--provider", required=True, choices=("126", "163", "qq", "custom"))
     add.add_argument("--address", required=True)
     add.add_argument("--mode", default="readonly", choices=("readonly", "draft", "full"))
@@ -150,7 +159,11 @@ def _console(args: argparse.Namespace) -> None:
     app = ConsoleApp(
         store,
         reserved_ids=lambda: {item.id for item in config.accounts},
+        reserved_accounts=lambda: config.accounts,
         allow_public=args.public,
+        send_email=config.features.send_email,
+        mcp_host=args.mcp_host,
+        mcp_port=args.mcp_port,
     )
     _announce_console(host, args.port, store.admin_is_set(), app.setup_code)
     server = app.make_server(host, args.port)
@@ -172,7 +185,11 @@ def _up(args: argparse.Namespace) -> None:
     app = ConsoleApp(
         store,
         reserved_ids=lambda: {item.id for item in config.accounts},
+        reserved_accounts=lambda: config.accounts,
         allow_public=args.console_public,
+        send_email=config.features.send_email,
+        mcp_host=args.host,
+        mcp_port=args.port,
     )
     console = app.serve_in_thread(args.console_host, args.console_port)
     _announce_console(args.console_host, args.console_port, store.admin_is_set(), app.setup_code)
@@ -194,8 +211,15 @@ def _account_add(args: argparse.Namespace) -> None:
     try:
         code = _read_code(args)
         store = open_data_store(_required_data_dir(args.data_dir))
+        taken = {item.id for item in store.records()}
+        config_accounts: tuple[Account, ...] = ()
+        if args.config:
+            config = load_config(args.config)
+            config_accounts = config.accounts
+            taken.update(item.id for item in config_accounts)
+        account_id = args.id or allocate_account_id(args.provider, args.address, taken)
         record = build_account_record(
-            account_id=args.id,
+            account_id=account_id,
             provider=args.provider,
             address=args.address,
             mode=args.mode,
@@ -204,12 +228,19 @@ def _account_add(args: argparse.Namespace) -> None:
             smtp_host=args.smtp_host,
             smtp_port=args.smtp_port,
         )
-        if args.config:
-            config = load_config(args.config)
-            if any(item.id == record.id for item in config.accounts):
-                raise InkpostError(f"account {record.id} is already in config.toml")
+        for item in (*store.records(), *config_accounts):
+            if item.id != record.id and item.address.casefold() == record.address.casefold():
+                raise InkpostError(f"邮箱 {record.address} 已经添加过了（编号 {item.id}）")
+        for item in config_accounts:
+            if item.id != record.id and item.id.casefold() == record.id.casefold():
+                raise InkpostError(f"编号 {record.id} 和已有的 {item.id} 只差大小写，请换一个")
+        if any(item.id == record.id for item in config_accounts):
+            raise InkpostError(f"编号 {record.id} 已在配置文件里")
+        for item in store.records():
+            if item.id != record.id and item.id.casefold() == record.id.casefold():
+                raise InkpostError(f"编号 {record.id} 和已有的 {item.id} 只差大小写，请换一个")
         if store.record(record.id) is not None:
-            raise InkpostError(f"account {record.id} already exists")
+            raise InkpostError(f"编号 {record.id} 已经存在")
         if not args.no_test:
             probe_account(record.to_account(), code)
         store.save_account(record, code)
@@ -295,3 +326,7 @@ def _announce_console(
         )
     elif not admin_ready:
         print("inkpost: set an admin password on the first page", file=sys.stderr)
+    print(
+        "inkpost: 只给 MCP 端口做反向代理，不要反代控制台端口。",
+        file=sys.stderr,
+    )

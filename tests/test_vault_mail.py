@@ -51,9 +51,29 @@ def test_mail_service_uses_the_vault_authorization_code(tmp_path: Path) -> None:
     result = service.list_folders("box")
     assert result["ok"] is True
     assert seen["password"] == secret
+    assert service.list_folders("YOU@126.com")["account"] == "box"
     listed = service.list_accounts()
     assert secret not in str(listed)
     assert store.record("box").status == "ok"
+
+
+def test_existing_console_id_still_resolves_by_id_and_address(tmp_path: Path) -> None:
+    secret = "vault-auth-code"
+    store = DataStore.open(tmp_path)
+    store.save_account(
+        build_account_record(
+            account_id="personal-126",
+            provider="126",
+            address="you@126.com",
+            mode="readonly",
+        ),
+        secret,
+    )
+    fake = FakeImap()
+    service = _service(store, fake, tmp_path)
+    assert service.list_folders("personal-126")["account"] == "personal-126"
+    assert service.list_folders("You@126.com")["account"] == "personal-126"
+    assert store.record("personal-126") is not None
 
 
 def test_login_failure_during_use_marks_the_account_red(tmp_path: Path) -> None:
@@ -73,6 +93,8 @@ def test_login_failure_during_use_marks_the_account_red(tmp_path: Path) -> None:
         tokens=(),
         flashes=[],
         reveal=None,
+        mcp_url="http://127.0.0.1:8000/mcp",
+        send_email=True,
     )
     assert "is-failed" in page
     assert "授权失败" in page
