@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
 from inkpost.auth import IMAP_CLIENT_ID, PasswordAuth
 from inkpost.config import Account, AppConfig, resolve_password
-from inkpost.errors import ConfigError, InkpostError, MailError, PermissionDenied, ValidationError
+from inkpost.directory import AccountDirectory
+from inkpost.errors import (
+    AuthFailed,
+    ConfigError,
+    InkpostError,
+    MailError,
+    PermissionDenied,
+    ValidationError,
+)
 from inkpost.folders import assign_roles, display_role
 from inkpost.imap_client import connect_imap
 from inkpost.imap_proto import FULL_ITEMS, SUMMARY_ITEMS, FetchedMessage, ImapConnection
@@ -70,6 +79,8 @@ _ACTIONS = {
 # Local keyword scans stop after this many UIDs so one call cannot walk a whole mailbox.
 LOCAL_SCAN_LIMIT = 500
 
+_log = logging.getLogger("inkpost.mail")
+
 
 class MailService:
     def __init__(
@@ -77,8 +88,10 @@ class MailService:
         config: AppConfig,
         imap_factory: Callable[[Account], ImapConnection] | None = None,
         smtp_factory: Callable[[Account], SmtpConnection] | None = None,
+        directory: AccountDirectory | None = None,
     ) -> None:
         self.config = config
+        self._directory = directory
         self._imap_factory = imap_factory or connect_imap
         self._smtp_factory = smtp_factory or connect_smtp
 
@@ -92,7 +105,7 @@ class MailService:
                     "provider": item.provider,
                     "mode": item.mode,
                 }
-                for item in self.config.accounts
+                for item in self._account_list()
             ],
         }
 
@@ -334,6 +347,11 @@ class MailService:
 
         def run(conn: ImapConnection) -> dict[str, Any]:
             trash = _role_folder(conn, record, "trash")
+            if folder_name == trash:
+                raise ValidationError(
+                    "folder is already the trash mailbox; refusing to move it onto itself. "
+                    "Inkpost does not permanently delete mail"
+                )
             trash_enc = encode_mutf7(trash)
             caps = {item.upper() for item in conn.capabilities()}
             if "MOVE" not in caps and "UIDPLUS" not in caps:
@@ -419,12 +437,16 @@ class MailService:
             in_reply_to=in_reply_to,
             keep_bcc=False,
         )
-        secret = resolve_password(record)
+        secret = self._secret(record)
         smtp: SmtpConnection | None = None
         try:
             smtp = self._smtp_factory(record)
             PasswordAuth(secret).smtp_login(smtp, record.address)
+            self._note_auth(record, ok=True)
             smtp.send_message(message, record.address, recipients)
+        except AuthFailed as exc:
+            self._note_auth(record, ok=False)
+            raise AuthFailed(scrub(exc.message, [secret])) from None
         except InkpostError as exc:
             raise type(exc)(scrub(exc.message, [secret])) from None
         except Exception as exc:
@@ -469,7 +491,7 @@ class MailService:
         if not isinstance(account_id, str) or not account_id.strip():
             raise ValidationError("account is required")
         try:
-            record = self.config.account(account_id)
+            record = self._lookup(account_id)
         except ConfigError as exc:
             raise ValidationError(exc.message) from None
         if action not in _ACTIONS[record.mode]:
@@ -483,14 +505,18 @@ class MailService:
         record: Account,
         fn: Callable[[ImapConnection], dict[str, Any]],
     ) -> dict[str, Any]:
-        secret = resolve_password(record)
+        secret = self._secret(record)
         conn: ImapConnection | None = None
         try:
             conn = self._imap_factory(record)
             PasswordAuth(secret).imap_login(conn, record.address)
+            self._note_auth(record, ok=True)
             if record.requires_id:
                 conn.id(IMAP_CLIENT_ID)
             return fn(conn)
+        except AuthFailed as exc:
+            self._note_auth(record, ok=False)
+            raise AuthFailed(scrub(exc.message, [secret])) from None
         except InkpostError as exc:
             raise type(exc)(scrub(exc.message, [secret])) from None
         except Exception as exc:
@@ -501,6 +527,30 @@ class MailService:
                     conn.logout()
                 except Exception:
                     pass
+
+    def _account_list(self) -> tuple[Account, ...]:
+        if self._directory is not None:
+            return self._directory.accounts()
+        return self.config.accounts
+
+    def _lookup(self, account_id: str) -> Account:
+        if self._directory is not None:
+            return self._directory.account(account_id)
+        return self.config.account(account_id)
+
+    def _secret(self, record: Account) -> str:
+        if record.from_vault:
+            if self._directory is None or self._directory.store is None:
+                raise ConfigError(f"account {record.id} has no secret store")
+            return self._directory.store.get_secret(record.id)
+        return resolve_password(record)
+
+    def _note_auth(self, record: Account, *, ok: bool) -> None:
+        if not record.from_vault or self._directory is None or self._directory.store is None:
+            return
+        self._directory.store.set_status(record.id, "ok" if ok else "auth_failed")
+        if not ok:
+            _log.info("authorization failed for account %s", record.id)
 
 
 def _optional_uidvalidity(value: int | None) -> int | None:

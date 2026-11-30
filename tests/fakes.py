@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from inkpost.errors import MailError
+from inkpost.errors import AuthFailed, MailError
 from inkpost.imap_proto import FetchedMessage, MailboxInfo
 from inkpost.safety import validate_fetch_items, validate_uid_set
 from inkpost.utf7 import decode_mutf7
@@ -31,7 +31,7 @@ class FakeImap:
         if not password:
             raise MailError("empty password")
         if self.login_error:
-            raise MailError(self.login_error)
+            raise AuthFailed(self.login_error)
 
     def id(self, fields: tuple[tuple[str, str], ...]) -> None:
         self.calls.append(("ID", tuple(fields)))
@@ -129,7 +129,7 @@ class FakeSmtp:
         if not password:
             raise MailError("empty password")
         if self.login_error:
-            raise MailError(self.login_error)
+            raise AuthFailed(self.login_error)
 
     def send_message(self, message: object, from_addr: str, to_addrs: list[str]) -> None:
         self.calls.append(("SEND", from_addr, tuple(to_addrs)))

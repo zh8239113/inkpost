@@ -235,6 +235,17 @@ def test_move_fallback_expunges_only_target_uids(secret: str) -> None:
     ]
 
 
+def test_move_refuses_when_folder_is_already_trash(secret: str) -> None:
+    fake = FakeImap()
+    service = _service(fake, FakeSmtp(), account_kwargs={"mode": "draft"})
+    with pytest.raises(ValidationError, match="trash"):
+        service.move_to_trash("box", "已删除", [1])
+    assert not any(
+        call[0] in {"SELECT", "UID MOVE", "UID COPY", "UID STORE", "UID EXPUNGE"}
+        for call in fake.calls
+    )
+
+
 def test_move_refuses_without_uidplus(secret: str) -> None:
     fake = FakeImap()
     fake._caps = {"IMAP4REV1"}

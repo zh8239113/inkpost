@@ -1,5 +1,7 @@
 # Copy to config.toml (git-ignored) and edit addresses. Do not put passwords here.
 # 复制为 config.toml（已被 git 忽略）后修改邮箱地址。不要把密码或授权码写进这个文件。
+# The account console (inkpost up) can store authorization codes in its data directory instead.
+# 账号控制台（inkpost up）也可以把授权码加密存在数据目录里，而不写进这个文件。
 
 [features]
 # send_email is off until you set this to true. The tool is not registered when false.

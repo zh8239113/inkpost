@@ -12,6 +12,11 @@ node_modules/
 dist/
 .DS_Store
 config.toml
+/data/
+data/
+master.key
+secrets.enc
+docker-compose.yml
 .pytest_cache/
 .ruff_cache/
 *.egg-info/

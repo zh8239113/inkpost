@@ -23,3 +23,7 @@ class PermissionDenied(InkpostError):
 
 class MailError(InkpostError):
     """IMAP or SMTP operation failed."""
+
+
+class AuthFailed(MailError):
+    """The server rejected the credentials. The message must not contain them."""

@@ -1,0 +1,12 @@
+.venv
+.git
+data
+.env
+.env.*
+config.toml
+secrets
+**/__pycache__
+.pytest_cache
+.ruff_cache
+*.key
+secrets.enc

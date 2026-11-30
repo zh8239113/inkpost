@@ -6,7 +6,7 @@ import imaplib
 import ssl
 from typing import Any
 
-from inkpost.errors import MailError, ValidationError
+from inkpost.errors import AuthFailed, MailError, ValidationError
 from inkpost.imap_proto import (
     FetchedMessage,
     MailboxInfo,
@@ -58,8 +58,11 @@ class ImaplibConnection:
         try:
             typ, data = self._imap.login(username, password)
         except imaplib.IMAP4.error as exc:
-            raise MailError(exception_text(exc)) from None
-        self._check(typ, data)
+            raise AuthFailed(exception_text(exc)) from None
+        try:
+            self._check(typ, data)
+        except MailError as exc:
+            raise AuthFailed(exc.message) from None
         try:
             typ, data = self._imap.capability()
         except imaplib.IMAP4.error as exc:

@@ -53,3 +53,42 @@ Inkpost is a general-purpose email MCP server. Stage 1 delivers IMAP/SMTP suppor
 
 ## Out of scope (Stage 1)
 - Outlook/OAuth implementation (Stage 2), Docker/deploy (Stage 3).
+
+## Console (账号控制台) — approved 2026-11-30
+
+Goal: let users hand IMAP/SMTP authorization codes (授权码) to the Docker service conveniently and have them stored and used safely.
+
+### Ports / exposure
+- Console and MCP run on two separate ports. Console default `8080`, MCP (Streamable HTTP `/mcp`) default `8000`.
+- Console is LAN-only by default (bind to a LAN/private address or 0.0.0.0 inside Docker; refuse/reject requests from non-private source IPs by default). Plain `http://IP:port` is fine. Mapping the console to the public internet is the user's own choice and responsibility (document the risk).
+- MCP port is expected to be exposed publicly (so Grok Bot can reach it) and therefore MUST require auth.
+
+### Login
+- Admin password login. Set on first launch (setup page) or given via env var (e.g. `INKPOST_ADMIN_PASSWORD` / `INKPOST_ADMIN_PASSWORD_FILE`). Store only a strong hash (scrypt/argon2/pbkdf2). Session cookie HttpOnly + SameSite; CSRF protection on all POST forms; login rate limiting.
+
+### Accounts
+- Choose mailbox type from presets (126/163/QQ/… and custom). Each preset shows step-by-step instructions for generating the authorization code plus a direct link to the provider's settings page.
+- Enter address + authorization code → test IMAP and SMTP connectivity; save only if the test passes.
+- Edit and delete accounts; set permission mode (`readonly` / `draft` / `full`).
+- Account status: when an account's credentials stop working (login failure on use or re-test), mark it red on the page.
+- Outlook: "登录微软 / Sign in with Microsoft" button is a placeholder only (Stage 2).
+
+### Secret storage
+- Authorization codes are stored encrypted in the data volume `/data` (configurable data dir). Use authenticated encryption (e.g. AES-GCM / Fernet).
+- Master key from env var or Docker secret (e.g. `INKPOST_MASTER_KEY` / `INKPOST_MASTER_KEY_FILE`, `/run/secrets/...`); if absent, auto-generate on first start and save into `/data` with mode 600.
+- Secrets never appear in logs, page HTML (edit forms must not echo the code back), error messages or MCP tool output.
+- Keep the existing env-var / password_file config path and add CLI `inkpost account add` (prompts for the code without echo; can run the connectivity test).
+
+### MCP auth
+- MCP HTTP requires `Authorization: Bearer <token>`. Tokens are generated and revoked in the console (show the full token once at creation; store only a hash). Requests without a valid token → 401. Keep an OAuth extension point (not implemented).
+- stdio transport unchanged (local, no token).
+- This closes the Stage 1 review leftover "HTTP mode has no auth". Also fix the leftover "move_to_trash on the trash folder itself is not refused" (refuse it).
+
+### Packaging
+- Provide `Dockerfile` and `docker-compose.example.yml` as examples (volume `/data`, ports 8080/8000, secrets). Do not deploy; do not run docker during development.
+
+### Frontend
+- Keep it simple: server-side rendered HTML templates with a little JS. No heavy frontend framework or build step.
+
+### Tests
+- No real mailbox. Cover: admin setup/login/CSRF, LAN-only enforcement, test-before-save with fake IMAP/SMTP, encryption round-trip and master-key generation (file mode 600), secrets not rendered in HTML/logs, Bearer token create/verify/revoke and 401 on MCP, red status on failure, trash-self-move refused, `inkpost account add`.

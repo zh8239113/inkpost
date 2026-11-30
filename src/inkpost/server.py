@@ -7,6 +7,8 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
+from mcp.server.auth.provider import TokenVerifier
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 
 from inkpost import __version__
@@ -22,13 +24,31 @@ INSTRUCTIONS = (
 )
 
 
-def build_server(config: AppConfig, service: MailService | None = None) -> MCPServer:
+def build_server(
+    config: AppConfig,
+    service: MailService | None = None,
+    *,
+    token_verifier: TokenVerifier | None = None,
+) -> MCPServer:
+    """Build the MCP server. HTTP callers pass ``token_verifier``; stdio does not.
+
+    ``OAuthMcpVerifier`` is the OAuth extension point and is not wired in.
+    """
     mail = service or MailService(config)
+    auth_kwargs: dict[str, object] = {}
+    if token_verifier is not None:
+        auth_kwargs["token_verifier"] = token_verifier
+        auth_kwargs["auth"] = AuthSettings(
+            issuer_url="http://127.0.0.1",
+            resource_server_url=None,
+            validate_token_resource=False,
+        )
     mcp = MCPServer(
         name="inkpost",
         title="Inkpost",
         instructions=INSTRUCTIONS,
         version=__version__,
+        **auth_kwargs,  # type: ignore[arg-type]
     )
     for tool in _tools(mail, enable_send=config.features.send_email):
         mcp.add_tool(tool, structured_output=False)

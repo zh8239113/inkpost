@@ -1,0 +1,477 @@
+import http.client
+import logging
+import re
+import threading
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from inkpost.console import LOGIN_LIMIT, ConsoleApp, client_is_private
+from inkpost.errors import AuthFailed
+from inkpost.probe import probe_account
+from inkpost.vault import DataStore, build_account_record
+from tests.fakes import FakeImap, FakeSmtp
+
+
+def _csrf(page: str) -> str:
+    match = re.search(r"name='csrf' value='([^']+)'", page)
+    assert match is not None
+    return match.group(1)
+
+
+class Client:
+    def __init__(self, app: ConsoleApp, ip: str = "127.0.0.1") -> None:
+        self.app = app
+        self.ip = ip
+        self.cookie = ""
+
+    def request(self, method: str, path: str, form: dict[str, str] | None = None):
+        headers = {"cookie": self.cookie} if self.cookie else {}
+        body = b""
+        if form is not None:
+            import urllib.parse
+
+            body = urllib.parse.urlencode(form).encode()
+        response = self.app.handle(
+            method=method,
+            target=path,
+            headers=headers,
+            body=body,
+            client_ip=self.ip,
+        )
+        for key, value in response.headers:
+            if key.lower() == "set-cookie":
+                self.cookie = value.split(";", 1)[0]
+        return response
+
+    def get(self, path: str):
+        return self.request("GET", path)
+
+    def post(self, path: str, form: dict[str, str]):
+        return self.request("POST", path, form)
+
+    def follow(self, response):
+        if response.status != 303:
+            return response
+        location = next(value for key, value in response.headers if key.lower() == "location")
+        return self.get(location)
+
+    def text(self, response) -> str:
+        return response.body.decode()
+
+
+def test_private_address_check() -> None:
+    assert client_is_private("127.0.0.1")
+    assert client_is_private("::1")
+    assert client_is_private("10.1.2.3")
+    assert client_is_private("172.16.5.5")
+    assert client_is_private("192.168.1.20")
+    assert client_is_private("::ffff:192.168.1.9")
+    assert not client_is_private("8.8.8.8")
+    assert not client_is_private("::ffff:8.8.8.8")
+    assert not client_is_private("not-an-ip")
+
+
+def test_console_refuses_public_source_addresses(tmp_path: Path) -> None:
+    app = ConsoleApp(DataStore.open(tmp_path))
+    public = Client(app, ip="8.8.8.8")
+    denied = public.get("/")
+    assert denied.status == 403
+    assert b"non-private" in denied.body
+    allowed = Client(app, ip="192.168.1.20").get("/")
+    assert allowed.status == 303
+    opened = ConsoleApp(DataStore.open(tmp_path / "public"), allow_public=True)
+    assert Client(opened, ip="8.8.8.8").get("/").status == 303
+
+
+def test_setup_login_csrf_and_rate_limit(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger="inkpost.console")
+    app = ConsoleApp(DataStore.open(tmp_path))
+    assert app.setup_code
+    assert app.setup_code in caplog.text
+    client = Client(app)
+    first = client.follow(client.get("/"))
+    assert first.status == 200
+    page = client.text(first)
+    assert "设置管理员口令" in page
+    assert app.setup_code not in page
+    cookie = next(value for key, value in first.headers if key.lower() == "set-cookie")
+    attributes = cookie.split(";", 1)[1]
+    assert "HttpOnly" in attributes
+    assert "SameSite=Lax" in attributes
+    assert "Secure" not in attributes
+
+    setup = {"setup_code": app.setup_code or "", "csrf": _csrf(client.text(first))}
+    wrong_code = client.post(
+        "/setup",
+        {
+            **setup,
+            "setup_code": "not-the-setup-code",
+            "password": "correct-horse",
+            "confirm": "correct-horse",
+        },
+    )
+    assert wrong_code.status == 400
+    assert "设置码不正确" in client.text(wrong_code)
+    assert "not-the-setup-code" not in client.text(wrong_code)
+    assert app.setup_code not in client.text(wrong_code)
+    assert not app._store.admin_is_set()
+    mismatch = client.post(
+        "/setup",
+        {**setup, "password": "correct-horse", "confirm": "other-horse"},
+    )
+    assert mismatch.status == 400
+    assert not app._store.admin_is_set()
+
+    missing = client.post("/setup", {"password": "correct-horse", "confirm": "correct-horse"})
+    assert missing.status == 403
+    assert not app._store.admin_is_set()
+
+    saved = client.follow(
+        client.post(
+            "/setup",
+            {
+                "csrf": _csrf(client.text(mismatch)),
+                "setup_code": app.setup_code or "",
+                "password": "correct-horse",
+                "confirm": "correct-horse",
+            },
+        )
+    )
+    assert saved.status == 200
+    assert "还没有账号" in client.text(saved)
+    assert "correct-horse" not in client.text(saved)
+    assert "correct-horse" not in (tmp_path / "admin.json").read_text(encoding="utf-8")
+
+    logged_out = Client(app)
+    login = logged_out.follow(logged_out.get("/login"))
+    bad_csrf = logged_out.post("/login", {"password": "correct-horse"})
+    assert bad_csrf.status == 403
+    wrong = logged_out.post("/login", {"csrf": _csrf(client.text(login)), "password": "nope-nope"})
+    assert wrong.status == 401
+    for _ in range(4):
+        logged_out.post("/login", {"csrf": _csrf(client.text(wrong)), "password": "nope-nope"})
+    blocked = logged_out.post(
+        "/login",
+        {"csrf": _csrf(client.text(wrong)), "password": "correct-horse"},
+    )
+    assert blocked.status == 429
+
+    fresh = Client(app, ip="10.0.0.8")
+    page = fresh.follow(fresh.get("/login"))
+    home = fresh.follow(
+        fresh.post("/login", {"csrf": _csrf(client.text(page)), "password": "correct-horse"})
+    )
+    assert home.status == 200
+    assert "账号" in client.text(home)
+
+
+def test_save_requires_a_successful_fake_login_and_hides_the_code(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    store = DataStore.open(tmp_path)
+    store.set_admin_password("correct-horse")
+    imap = FakeImap()
+    smtp = FakeSmtp()
+    seen: dict[str, str] = {}
+
+    def remember_imap(username: str, password: str) -> None:
+        seen["imap"] = password
+        FakeImap.login(imap, username, password)
+
+    def remember_smtp(username: str, password: str) -> None:
+        seen["smtp"] = password
+        FakeSmtp.login(smtp, username, password)
+
+    imap.login = remember_imap  # type: ignore[method-assign]
+    smtp.login = remember_smtp  # type: ignore[method-assign]
+
+    def probe(account, password, **kwargs):
+        probe_account(
+            account,
+            password,
+            imap_factory=lambda _account: imap,
+            smtp_factory=lambda _account: smtp,
+        )
+
+    app = ConsoleApp(store, probe=probe)
+    client = Client(app)
+    login = client.follow(client.get("/login"))
+    client.follow(
+        client.post("/login", {"csrf": _csrf(client.text(login)), "password": "correct-horse"})
+    )
+    form = client.get("/accounts/new")
+    assert form.status == 200
+    page = client.text(form)
+    assert "登录微软 / Sign in with Microsoft" in page
+    assert "disabled" in page
+    assert "login.microsoftonline.com" not in page
+    assert "https://mail.126.com/" in page
+    assert "https://mail.qq.com/" in page
+
+    imap.login_error = "LOGIN failed for hidden-auth-code"
+    rejected = client.post(
+        "/accounts",
+        {
+            "csrf": _csrf(page),
+            "provider": "126",
+            "account_id": "box",
+            "address": "you@126.com",
+            "mode": "draft",
+            "authorization_code": "hidden-auth-code",
+        },
+    )
+    assert rejected.status == 400
+    assert "hidden-auth-code" not in client.text(rejected)
+    assert store.record("box") is None
+    assert "hidden-auth-code" not in caplog.text
+
+    imap.login_error = None
+    created = client.follow(
+        client.post(
+            "/accounts",
+            {
+                "csrf": _csrf(client.text(rejected)),
+                "provider": "126",
+                "account_id": "box",
+                "address": "you@126.com",
+                "mode": "draft",
+                "authorization_code": "hidden-auth-code",
+            },
+        )
+    )
+    assert created.status == 200
+    assert seen == {"imap": "hidden-auth-code", "smtp": "hidden-auth-code"}
+    assert any(call[0] == "ID" for call in imap.calls)
+    assert store.get_secret("box") == "hidden-auth-code"
+    assert "hidden-auth-code" not in client.text(created)
+    assert "hidden-auth-code" not in (tmp_path / "accounts.json").read_text(encoding="utf-8")
+    assert b"hidden-auth-code" not in (tmp_path / "secrets.enc").read_bytes()
+    edit = client.get("/accounts/box/edit")
+    assert "hidden-auth-code" not in client.text(edit)
+    assert 'type="password"' in client.text(edit)
+    outlook = client.post(
+        "/accounts",
+        {
+            "csrf": _csrf(client.text(edit)),
+            "provider": "outlook",
+            "account_id": "ms",
+            "address": "you@outlook.com",
+            "mode": "readonly",
+            "authorization_code": "should-not-save",
+        },
+    )
+    assert outlook.status == 400
+    assert store.record("ms") is None
+    assert "should-not-save" not in client.text(outlook)
+
+
+def test_retest_failure_marks_the_row_red(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    store = DataStore.open(tmp_path)
+    store.set_admin_password("correct-horse")
+    record = build_account_record(
+        account_id="box",
+        provider="qq",
+        address="you@qq.com",
+        mode="readonly",
+    )
+    store.save_account(record, "hidden-auth-code")
+
+    def probe(account, password, **kwargs):
+        raise AuthFailed(f"rejected {password}")
+
+    app = ConsoleApp(store, probe=probe)
+    client = Client(app)
+    login = client.follow(client.get("/login"))
+    client.follow(
+        client.post("/login", {"csrf": _csrf(client.text(login)), "password": "correct-horse"})
+    )
+    home = client.get("/")
+    token = _csrf(client.text(home))
+    failed = client.follow(client.post("/accounts/box/retest", {"csrf": token}))
+    body = client.text(failed)
+    assert "is-failed" in body
+    assert "授权失败" in body
+    assert "#9f1239" in body
+    assert "hidden-auth-code" not in body
+    assert "hidden-auth-code" not in caplog.text
+    assert store.record("box").status == "auth_failed"
+    assert store.get_secret("box") == "hidden-auth-code"
+
+
+def test_mode_change_does_not_probe_or_echo_the_code(tmp_path: Path) -> None:
+    store = DataStore.open(tmp_path)
+    store.set_admin_password("correct-horse")
+    store.save_account(
+        build_account_record(
+            account_id="box", provider="qq", address="you@qq.com", mode="readonly"
+        ),
+        "hidden-auth-code",
+    )
+    called = False
+
+    def probe(account, password, **kwargs):
+        nonlocal called
+        called = True
+
+    app = ConsoleApp(store, probe=probe)
+    client = Client(app)
+    login = client.follow(client.get("/login"))
+    client.follow(
+        client.post("/login", {"csrf": _csrf(client.text(login)), "password": "correct-horse"})
+    )
+    edit = client.text(client.get("/accounts/box/edit"))
+    assert "hidden-auth-code" not in edit
+    client.follow(
+        client.post(
+            "/accounts/box",
+            {"csrf": _csrf(edit), "provider": "qq", "address": "you@qq.com", "mode": "full"},
+        )
+    )
+    assert not called
+    assert store.record("box").mode == "full"
+    assert store.get_secret("box") == "hidden-auth-code"
+
+
+def test_token_is_shown_once(tmp_path: Path) -> None:
+    store = DataStore.open(tmp_path)
+    store.set_admin_password("correct-horse")
+    app = ConsoleApp(store, probe=lambda *args, **kwargs: None)
+    client = Client(app)
+    login = client.follow(client.get("/login"))
+    client.follow(
+        client.post("/login", {"csrf": _csrf(client.text(login)), "password": "correct-horse"})
+    )
+    home = client.text(client.get("/"))
+    shown = client.follow(client.post("/tokens", {"csrf": _csrf(home), "label": "grok"}))
+    body = client.text(shown)
+    info = store.tokens()[0]
+    reveal = body.split("class='reveal'", 1)[1]
+    token = reveal.split("<code>", 1)[1].split("</code>", 1)[0]
+    assert token.startswith(info.prefix)
+    assert store.authenticate_token(token).id == info.id
+    assert token not in (tmp_path / "tokens.json").read_text(encoding="utf-8")
+    again = client.text(client.get("/"))
+    assert token not in again
+    revoked = client.follow(client.post(f"/tokens/{info.id}/revoke", {"csrf": _csrf(again)}))
+    assert store.authenticate_token(token) is None
+    assert "已吊销" in client.text(revoked)
+    assert info.prefix not in client.text(revoked)
+
+
+def test_login_cookie_over_the_http_adapter(tmp_path: Path) -> None:
+    store = DataStore.open(tmp_path)
+    store.set_admin_password("correct-horse")
+    app = ConsoleApp(store, probe=lambda *args, **kwargs: None)
+    server = app.make_server("127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/login", timeout=5) as response:
+            body = response.read().decode()
+            cookie = response.headers["Set-Cookie"]
+        assert response.status == 200
+        assert "HttpOnly" in cookie
+        assert "SameSite=Lax" in cookie
+        assert "登录 / Sign in" in body
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_login_rate_limit_holds_for_25_concurrent_attempts(tmp_path: Path) -> None:
+    store = DataStore.open(tmp_path)
+    store.set_admin_password("correct-horse")
+    app = ConsoleApp(store, probe=lambda *args, **kwargs: None)
+    client = Client(app)
+    login = client.follow(client.get("/login"))
+    body = urllib.parse.urlencode(
+        {"csrf": _csrf(client.text(login)), "password": "wrong-password"}
+    ).encode()
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Cookie": client.cookie,
+        "Content-Length": str(len(body)),
+    }
+    server = app.make_server("127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    statuses: list[int] = []
+    errors: list[BaseException] = []
+    guard = threading.Lock()
+    barrier = threading.Barrier(25)
+
+    def attempt() -> None:
+        try:
+            barrier.wait(timeout=5)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            conn.request("POST", "/login", body, headers)
+            response = conn.getresponse()
+            status = response.status
+            response.read()
+            conn.close()
+            with guard:
+                statuses.append(status)
+        except BaseException as exc:
+            with guard:
+                errors.append(exc)
+
+    workers = [threading.Thread(target=attempt) for _ in range(25)]
+    try:
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=20)
+        assert not errors
+        assert len(statuses) == 25
+        assert statuses.count(401) <= LOGIN_LIMIT
+        assert set(statuses) <= {401, 429}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_bad_replacement_code_keeps_a_working_account_green(tmp_path: Path) -> None:
+    store = DataStore.open(tmp_path)
+    store.set_admin_password("correct-horse")
+    store.save_account(
+        build_account_record(
+            account_id="box", provider="qq", address="you@qq.com", mode="readonly"
+        ),
+        "hidden-auth-code",
+    )
+
+    def probe(account, password, **kwargs):
+        if password == "new-auth-code":
+            raise AuthFailed("rejected new-auth-code")
+
+    app = ConsoleApp(store, probe=probe)
+    client = Client(app)
+    login = client.follow(client.get("/login"))
+    client.follow(
+        client.post("/login", {"csrf": _csrf(client.text(login)), "password": "correct-horse"})
+    )
+    edit = client.text(client.get("/accounts/box/edit"))
+    failed = client.post(
+        "/accounts/box",
+        {
+            "csrf": _csrf(edit),
+            "provider": "qq",
+            "address": "you@qq.com",
+            "mode": "readonly",
+            "authorization_code": "new-auth-code",
+        },
+    )
+    assert failed.status == 400
+    assert "new-auth-code" not in client.text(failed)
+    assert store.record("box").status == "ok"
+    assert store.get_secret("box") == "hidden-auth-code"
+    home = client.text(client.get("/"))
+    assert "class='is-failed'" not in home
+    assert "授权失败" not in home

@@ -1,0 +1,44 @@
+# Example only. Do not put real authorization codes or passwords in this file.
+# 示例。不要把真实授权码或口令写进这个文件。
+#
+# Create the two secret files outside git (the secrets/ directory is ignored):
+#   mkdir -p secrets
+#   printf '%s' 'choose a long password' > secrets/admin_password.txt
+#   python -c 'import os,base64; print(base64.b64encode(os.urandom(32)).decode())' > secrets/master_key.b64
+# Replace 192.168.x.x below with this machine's LAN address, then:
+#   docker compose -f docker-compose.example.yml up --build
+#
+# Console: http://192.168.x.x:8080/
+# MCP:     http://<host>:8000/mcp  with Authorization: Bearer <token>
+#
+# Do not publish 8080 on 0.0.0.0. On Docker Desktop, rootless Docker, docker-proxy,
+# or behind a reverse proxy, the process sees a private gateway address instead of
+# the real client, so the in-app LAN check does not see public clients.
+
+services:
+  inkpost:
+    build: .
+    image: inkpost:local
+    ports:
+      # Console: bind a LAN address only. Replace 192.168.x.x before use.
+      # 控制台只绑局域网地址。使用前把 192.168.x.x 换成这台机器的局域网 IP。
+      - "192.168.x.x:8080:8080"
+      - "8000:8000"
+    environment:
+      INKPOST_DATA_DIR: /data
+      INKPOST_ADMIN_PASSWORD_FILE: /run/secrets/inkpost_admin_password
+      INKPOST_MASTER_KEY_FILE: /run/secrets/inkpost_master_key
+    secrets:
+      - inkpost_admin_password
+      - inkpost_master_key
+    volumes:
+      - inkpost-data:/data
+
+secrets:
+  inkpost_admin_password:
+    file: ./secrets/admin_password.txt
+  inkpost_master_key:
+    file: ./secrets/master_key.b64
+
+volumes:
+  inkpost-data:

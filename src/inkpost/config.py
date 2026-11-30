@@ -82,6 +82,7 @@ class Account:
     requires_id: bool
     local_keyword_search: bool
     folders: FolderOverrides = field(default_factory=FolderOverrides)
+    from_vault: bool = False
 
     def __repr__(self) -> str:
         return (

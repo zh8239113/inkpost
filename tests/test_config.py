@@ -142,3 +142,18 @@ def test_real_config_is_gitignored() -> None:
     assert ".venv/" in text
     assert ".env" in text
     assert "secrets/" in text
+    for relative in (
+        "data/master.key",
+        "data/secrets.enc",
+        ".env",
+        "secrets/admin.txt",
+        "master.key",
+    ):
+        result = subprocess.run(
+            ["git", "check-ignore", relative],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, relative

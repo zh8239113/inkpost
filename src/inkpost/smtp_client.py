@@ -7,7 +7,7 @@ import ssl
 from email.message import EmailMessage
 from typing import Protocol
 
-from inkpost.errors import MailError
+from inkpost.errors import AuthFailed, MailError
 from inkpost.safety import exception_text
 
 
@@ -34,6 +34,8 @@ class SmtpSSLClient:
     def login(self, username: str, password: str) -> None:
         try:
             self._smtp.login(username, password)
+        except smtplib.SMTPAuthenticationError as exc:
+            raise AuthFailed(exception_text(exc)) from None
         except smtplib.SMTPException as exc:
             raise MailError(exception_text(exc)) from None
 
