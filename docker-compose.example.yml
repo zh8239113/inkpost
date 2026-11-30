@@ -10,6 +10,9 @@
 #
 # Console: http://192.168.x.x:8080/
 # MCP:     http://<host>:8000/mcp  with Authorization: Bearer <token>
+# OAuth:   set INKPOST_PUBLIC_URL (for example https://mail.example.com) and
+#          proxy only port 8000, including /.well-known/*, /authorize, /token,
+#          /register, and /oauth/consent. Grok Bot uses <public_url>/mcp.
 #
 # Do not publish 8080 on 0.0.0.0. On Docker Desktop, rootless Docker, docker-proxy,
 # or behind a reverse proxy, the process sees a private gateway address instead of
@@ -26,6 +29,8 @@ services:
       - "8000:8000"
     environment:
       INKPOST_DATA_DIR: /data
+      # Uncomment when a reverse proxy serves the MCP port on this origin.
+      # INKPOST_PUBLIC_URL: https://mail.example.com
       INKPOST_ADMIN_PASSWORD_FILE: /run/secrets/inkpost_admin_password
       INKPOST_MASTER_KEY_FILE: /run/secrets/inkpost_master_key
     secrets:

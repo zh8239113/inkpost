@@ -12,6 +12,8 @@ RUN pip install --no-cache-dir . \
     && chown inkpost:inkpost /data \
     && chmod 700 /data
 
+# Set INKPOST_PUBLIC_URL (for example https://mail.example.com) when a reverse
+# proxy publishes the MCP port. Leave it unset to keep manual Bearer tokens only.
 ENV INKPOST_DATA_DIR=/data \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1

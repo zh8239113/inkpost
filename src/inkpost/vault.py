@@ -228,13 +228,20 @@ def apply_admin_env(store: DataStore, environ: Mapping[str, str] | None = None) 
             raise ConfigError("admin password file could not be read") from None
         if password == "":
             raise ConfigError("admin password file is empty")
+        _require_admin_password_length(password)
         store.set_admin_password(password)
         return True
     password = env.get("INKPOST_ADMIN_PASSWORD", "").rstrip("\r\n")
     if password == "":
         return False
+    _require_admin_password_length(password)
     store.set_admin_password(password)
     return True
+
+
+def _require_admin_password_length(password: str) -> None:
+    if len(password) < 8 or len(password) > 256:
+        raise ConfigError("admin password must be 8 to 256 characters")
 
 
 class DataStore:

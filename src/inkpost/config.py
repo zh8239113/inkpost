@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -11,7 +12,8 @@ from inkpost.errors import ConfigError
 
 _PROVIDERS = ("126", "163", "qq", "custom")
 _MODES = ("readonly", "draft", "full")
-_ROOT_KEYS = {"features", "attachments", "accounts"}
+_ROOT_KEYS = {"features", "attachments", "accounts", "server"}
+_SERVER_KEYS = {"public_url", "trusted_proxies"}
 _FEATURE_KEYS = {"send_email"}
 _ATTACHMENT_KEYS = {"allowed_dir"}
 _ACCOUNT_KEYS = {
@@ -96,6 +98,8 @@ class AppConfig:
     accounts: tuple[Account, ...]
     features: Features = field(default_factory=Features)
     allowed_dir: Path = _DEFAULT_ALLOWED
+    public_url: str | None = None
+    trusted_proxies: tuple[str, ...] = ()
 
     def account(self, account_id: str) -> Account:
         return resolve_account(self.accounts, account_id)
@@ -177,6 +181,7 @@ def load_config(path: str | Path) -> AppConfig:
     if not isinstance(allowed_raw, str) or not allowed_raw.strip():
         raise ConfigError("attachments.allowed_dir must be a path")
     allowed_dir = Path(allowed_raw).expanduser()
+    public_url, trusted_proxies = _server_table(data.get("server"))
 
     accounts_raw = data.get("accounts")
     if not isinstance(accounts_raw, list) or not accounts_raw:
@@ -199,7 +204,46 @@ def load_config(path: str | Path) -> AppConfig:
         accounts=tuple(accounts),
         features=Features(send_email=send_email),
         allowed_dir=allowed_dir,
+        public_url=public_url,
+        trusted_proxies=trusted_proxies,
     )
+
+
+def _server_table(raw: object) -> tuple[str | None, tuple[str, ...]]:
+    if raw is None:
+        return None, ()
+    if not isinstance(raw, dict):
+        raise ConfigError("server must be a table")
+    _reject_unknown(raw, _SERVER_KEYS, "server")
+    public_url = _text(raw, "public_url", "server") if "public_url" in raw else None
+    return public_url, _proxy_list(raw.get("trusted_proxies"))
+
+
+def parse_trusted_proxies(raw: str) -> tuple[str, ...]:
+    """Parse a comma-separated proxy IP list. Empty means trust no forwarded headers."""
+    parts = [part.strip() for part in raw.split(",") if part.strip()]
+    return _proxy_list(parts)
+
+
+def _proxy_list(raw: object) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if isinstance(raw, str):
+        values = [part.strip() for part in raw.split(",") if part.strip()]
+    elif isinstance(raw, list):
+        values = []
+        for item in raw:
+            if not isinstance(item, str) or not item.strip():
+                raise ConfigError("server.trusted_proxies entries must be IP addresses")
+            values.append(item.strip())
+    else:
+        raise ConfigError("server.trusted_proxies must be a list of IP addresses")
+    for item in values:
+        try:
+            ipaddress.ip_address(item)
+        except ValueError:
+            raise ConfigError(f"server.trusted_proxies has invalid IP {item}") from None
+    return tuple(values)
 
 
 def _account(entry: dict[str, object], index: int) -> Account:

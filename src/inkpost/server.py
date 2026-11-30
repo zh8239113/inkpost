@@ -31,20 +31,29 @@ def build_server(
     service: MailService | None = None,
     *,
     token_verifier: TokenVerifier | None = None,
+    public_url: str | None = None,
 ) -> MCPServer:
     """Build the MCP server. HTTP callers pass ``token_verifier``; stdio does not.
 
-    ``OAuthMcpVerifier`` is the OAuth extension point and is not wired in.
+    When ``public_url`` is set, bearer tokens must be issued for ``{public_url}/mcp``.
     """
     mail = service or MailService(config)
     auth_kwargs: dict[str, object] = {}
     if token_verifier is not None:
         auth_kwargs["token_verifier"] = token_verifier
-        auth_kwargs["auth"] = AuthSettings(
-            issuer_url="http://127.0.0.1",
-            resource_server_url=None,
-            validate_token_resource=False,
-        )
+        if public_url:
+            origin = public_url.rstrip("/")
+            auth_kwargs["auth"] = AuthSettings(
+                issuer_url=origin,
+                resource_server_url=f"{origin}/mcp",
+                validate_token_resource=True,
+            )
+        else:
+            auth_kwargs["auth"] = AuthSettings(
+                issuer_url="http://127.0.0.1",
+                resource_server_url=None,
+                validate_token_resource=False,
+            )
     mcp = MCPServer(
         name="inkpost",
         title="Inkpost",

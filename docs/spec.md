@@ -80,7 +80,7 @@ Goal: let users hand IMAP/SMTP authorization codes (授权码) to the Docker ser
 - Keep the existing env-var / password_file config path and add CLI `inkpost account add` (prompts for the code without echo; can run the connectivity test).
 
 ### MCP auth
-- MCP HTTP requires `Authorization: Bearer <token>`. Tokens are generated and revoked in the console (show the full token once at creation; store only a hash). Requests without a valid token → 401. Keep an OAuth extension point (not implemented).
+- MCP HTTP requires a bearer credential. Manual tokens are generated and revoked in the console (show the full token once at creation; store only a hash). Requests without a valid token → 401. When `public_url` is set, the same port is also an OAuth 2.1 authorization server (see OAuth); manual tokens keep working.
 - stdio transport unchanged (local, no token).
 - This closes the Stage 1 review leftover "HTTP mode has no auth". Also fix the leftover "move_to_trash on the trash folder itself is not refused" (refuse it).
 
@@ -92,3 +92,47 @@ Goal: let users hand IMAP/SMTP authorization codes (授权码) to the Docker ser
 
 ### Tests
 - No real mailbox. Cover: admin setup/login/CSRF, LAN-only enforcement, test-before-save with fake IMAP/SMTP, encryption round-trip and master-key generation (file mode 600), secrets not rendered in HTML/logs, Bearer token create/verify/revoke and 401 on MCP, red status on failure, trash-self-move refused, `inkpost account add`.
+
+## OAuth — MCP authorization server
+
+MCP HTTP speaks OAuth 2.1 when a public base URL is configured. Manual Bearer tokens stay valid as a fallback. stdio is unchanged and does not use OAuth.
+
+### When it is on
+- `public_url` comes from `[server] public_url` in `config.toml` or from `INKPOST_PUBLIC_URL` (the environment wins). Example: `https://mail.example.com`. It is the issuer and the origin of the MCP resource. The resource URL is `{public_url}/mcp`. The issuer string has no trailing slash, and both discovery documents use that same string.
+- Behind a reverse proxy this value is required. Proxy only the MCP port, including `/.well-known/*`, `/authorize`, `/token`, `/register`, `/revoke`, and `/oauth/consent`. Do not reverse-proxy the console.
+- Forwarded headers are ignored unless `[server] trusted_proxies` or `INKPOST_TRUSTED_PROXIES` lists the proxy IPs. The default is empty, so `X-Forwarded-For` is not a client address.
+- When `public_url` is set, Host and Origin checks stay on. The public host, the bind address, and loopback are allowed, so a same-machine proxy that preserves `Host: mail.example.com` can reach `/mcp`.
+- If `public_url` is missing or not a usable issuer, OAuth routes are not mounted. HTTP still requires a manual Bearer token. The process logs how to set the URL.
+
+### Discovery (public, no auth, on the MCP port)
+- Protected Resource Metadata (RFC 9728) at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`. Both documents are identical. `resource` is `{public_url}/mcp`. `authorization_servers[0]` equals the authorization server `issuer` (no trailing slash). `scopes_supported` includes `mail`.
+- Authorization Server Metadata (RFC 8414) at `/.well-known/oauth-authorization-server`, including `registration_endpoint`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, grant types `authorization_code` and `refresh_token`, and `scopes_supported` (at least `mail`).
+- A 401 from `/mcp` includes `WWW-Authenticate: Bearer ... resource_metadata="{public_url}/.well-known/oauth-protected-resource"`.
+
+### Registration and grants
+- Dynamic client registration (RFC 7591) accepts only public clients: `token_endpoint_auth_method` must be `"none"`. `application_type` may be omitted. Confidential clients are rejected, so no client secret is stored.
+- A registration body is limited to 8 KB. `client_name` is at most 64 characters. `redirect_uris` is at most 5 entries, each at most 512 characters. `logo_uri`, `jwks`, and `jwks_uri` are rejected. At most 50 clients are stored. A client that never completes authorization is removed after 24 hours.
+- `/register` and `/authorize` are rate-limited per IP and globally.
+- A registration is accepted or rejected as a whole. `cursor://` redirect URIs are allowed, so a registration that also contains `https://www.cursor.com/agents/mcp/oauth/callback` and `http://localhost:8787/callback` succeeds.
+- Redirect rules: `https` only for non-loopback hosts; `http` only for loopback (`localhost`, `127.0.0.1`, `::1`); other custom schemes match `^[a-z][a-z0-9+.-]*$` except dangerous ones (`javascript`, `data`, `file`, `intent`, `view-source`, `ftp`, `ws`, `wss`, and similar). Fragments and userinfo are rejected. At authorization time `redirect_uri` must exactly match a registered URI.
+- Errors from `/authorize` before consent (unknown client, redirect mismatch, bad scope, bad resource) are a local error page. They are not redirects, so the endpoint is not an open redirect.
+- Authorization code plus PKCE S256 only. Codes expire within 10 minutes and are single-use. Presenting a code that was already exchanged revokes the access and refresh tokens that exchange issued.
+- Refresh tokens rotate. The presented refresh token is invalidated when a new one is issued. Presenting a refresh token that was already rotated revokes that whole token family (access and refresh).
+- `resource` (RFC 8707) binds the token audience to `{public_url}/mcp`. A different resource is rejected. Tokens are not valid for any other resource.
+- `POST /revoke` accepts a public client with `token` and `client_id` and no client secret. It revokes only that token's family. An unknown token still returns 200.
+
+### Consent
+- The consent page is served on the MCP port, in Chinese. It shows the client name and `redirect_uri` (escaped), asks for the same admin password as the console, then offers agree or deny.
+- Agree and deny respond with HTTP 200 and a page that links, and meta-refreshes, to the registered `redirect_uri`. The response CSP `form-action` includes that redirect's origin (or custom scheme, such as `cursor:`), `frame-ancestors 'none'`, and `X-Frame-Options: DENY`. The browser is not sent a cross-origin 302 from the form post.
+- The form has a CSRF token. Failed passwords use their own counter, separate from console logins, plus a global budget of 20 failures per 10 minutes. Exhausting either one rejects the consent page and does not lock the console. Password hashing runs off the event loop; if both scrypt slots are busy the consent page returns 503 instead of waiting.
+- An admin password supplied by `INKPOST_ADMIN_PASSWORD` or `INKPOST_ADMIN_PASSWORD_FILE` must be 8 to 256 characters, the same lower bound as the console form.
+
+### Storage and lifetimes
+- Authorization codes, access tokens, and refresh tokens are stored only as hashes in the data directory. File writes run off the event loop. Expired pending requests, codes, access tokens, and refresh families are removed on write. A used refresh token is kept until that family has fully expired, so a replay can still be detected.
+- Each client has at most 5 pending consent requests; a newer one drops the oldest.
+- `last_used` for a client is written at most once every 5 minutes.
+- Access tokens expire after 1 hour. Refresh tokens expire after 30 days.
+- The console lists authorized clients (name, registration time, last-used time) and can revoke one after a confirmation page with CSRF. Revocation invalidates that client's access and refresh tokens immediately.
+
+### Manual tokens
+- Console-issued Bearer tokens continue to work on the MCP endpoint alongside OAuth access tokens.

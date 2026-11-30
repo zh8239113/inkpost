@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import ipaddress
 import logging
 import secrets
@@ -21,16 +22,15 @@ from inkpost.console_pages import (
     render_setup,
 )
 from inkpost.errors import AuthFailed, InkpostError, MailError, ProbeExplanation, ValidationError
+from inkpost.oauth import OAuthStore
 from inkpost.probe import probe_account
 from inkpost.safety import reject_header_injection, scrub
+from inkpost.throttle import throttle_for
 from inkpost.vault import AccountRecord, DataStore, allocate_account_id, build_account_record
 
 _log = logging.getLogger("inkpost.console")
 
 SESSION_TTL = 12 * 60 * 60
-LOGIN_LIMIT = 5
-LOGIN_WINDOW = 10 * 60
-_SCRYPT_CONCURRENCY = 2
 _MAX_BODY = 65_536
 
 
@@ -84,9 +84,9 @@ class ConsoleApp:
         self._mcp_port = mcp_port
         self.allow_public = allow_public
         self._sessions: dict[str, Session] = {}
-        self._failures: dict[str, list[float]] = {}
         self._lock = threading.Lock()
-        self._scrypt = threading.BoundedSemaphore(_SCRYPT_CONCURRENCY)
+        self._throttle = throttle_for(store.directory)
+        self._oauth = OAuthStore(store.directory)
         self._setup_code: str | None = None
         if not store.admin_is_set():
             self._setup_code = secrets.token_urlsafe(16)
@@ -217,6 +217,8 @@ class ConsoleApp:
             return self._confirm_delete(parts[1], session)
         if len(parts) == 3 and parts[0] == "tokens" and parts[2] == "revoke":
             return self._confirm_revoke(parts[1], session)
+        if len(parts) == 3 and parts[0] == "oauth-clients" and parts[2] == "revoke":
+            return self._confirm_revoke_client(parts[1], session)
         return self._text(404, "找不到这一项。\n")
 
     def _post(
@@ -252,6 +254,8 @@ class ConsoleApp:
             return self._retest(parts[1], session, sid)
         if len(parts) == 3 and parts[0] == "tokens" and parts[2] == "revoke":
             return self._revoke(parts[1], session, sid)
+        if len(parts) == 3 and parts[0] == "oauth-clients" and parts[2] == "revoke":
+            return self._revoke_client(parts[1], session, sid)
         return self._text(404, "not found\n")
 
     def _setup(
@@ -281,7 +285,7 @@ class ConsoleApp:
         if error:
             _log.info("admin setup rejected from %s", client_ip)
             return self._html(400, render_setup(csrf=session.csrf, error=error), None)
-        with self._scrypt:
+        with self._throttle.slot():
             self._store.set_admin_password(password)
         self._clear_failures(client_ip)
         self._setup_code = None
@@ -305,7 +309,7 @@ class ConsoleApp:
         if not self._reserve_attempt(client_ip):
             return self._text(429, "尝试次数太多，请 10 分钟后再试。\n")
         password = form.get("password", "")
-        with self._scrypt:
+        with self._throttle.slot():
             ok = self._store.admin_password_ok(password)
         if not ok:
             _log.info("admin login failed from %s", client_ip)
@@ -332,6 +336,7 @@ class ConsoleApp:
             reveal=reveal,
             mcp_url=self._mcp_url(headers),
             send_email=self._send_email,
+            oauth_clients=self._oauth_rows(),
         )
         return self._html(200, page, None)
 
@@ -374,6 +379,34 @@ class ConsoleApp:
             confirm_label="确定吊销",
         )
         return self._html(200, page, None)
+
+    def _confirm_revoke_client(self, client_id: str, session: Session) -> WebResponse:
+        match = next((item for item in self._oauth.clients() if item.client_id == client_id), None)
+        if match is None:
+            return self._text(404, "找不到这个客户端。\n")
+        page = render_confirm(
+            csrf=session.csrf,
+            title="吊销客户端",
+            message=(
+                f"确定吊销「{match.name}」吗？它的访问令牌和刷新令牌会立刻失效，"
+                "需要重新授权才能再连接。"
+            ),
+            action=f"/oauth-clients/{match.client_id}/revoke",
+            confirm_label="确定吊销",
+        )
+        return self._html(200, page, None)
+
+    def _revoke_client(self, client_id: str, session: Session, sid: str | None) -> WebResponse:
+        if not self._oauth.revoke_client(client_id):
+            return self._text(404, "找不到这个客户端。\n")
+        session.flashes.append(("ok", "客户端已吊销"))
+        return self._redirect("/", sid)
+
+    def _oauth_rows(self) -> tuple[tuple[str, str, str, str], ...]:
+        return tuple(
+            (item.client_id, item.name, _clock(item.registered_at), _clock(item.last_used_at))
+            for item in self._oauth.clients()
+        )
 
     def _create(self, form: dict[str, str], session: Session, sid: str | None) -> WebResponse:
         code = form.get("authorization_code", "")
@@ -662,19 +695,10 @@ class ConsoleApp:
 
     def _reserve_attempt(self, ip: str) -> bool:
         """Count this attempt before the password check. False means the IP is over the limit."""
-        now = time.monotonic()
-        with self._lock:
-            recent = [stamp for stamp in self._failures.get(ip, []) if now - stamp < LOGIN_WINDOW]
-            if len(recent) >= LOGIN_LIMIT:
-                self._failures[ip] = recent
-                return False
-            recent.append(now)
-            self._failures[ip] = recent
-            return True
+        return self._throttle.reserve(f"console:{ip}")
 
     def _clear_failures(self, ip: str) -> None:
-        with self._lock:
-            self._failures.pop(ip, None)
+        self._throttle.clear(f"console:{ip}")
 
     def _setup_code_ok(self, given: str) -> bool:
         expected = self._setup_code or ""
@@ -733,6 +757,12 @@ class ConsoleApp:
         elif session_id:
             headers.append(("Set-Cookie", _cookie(session_id)))
         return WebResponse(303, b"", headers)
+
+
+def _clock(stamp: int | None) -> str:
+    if not stamp:
+        return "还没有"
+    return datetime.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
 
 
 def _cookie(sid: str, *, clear: bool = False) -> str:

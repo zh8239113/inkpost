@@ -31,6 +31,8 @@ def test_stdio_and_http_transports(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         captured["transport"] = transport
         captured["kwargs"] = kwargs
 
+    monkeypatch.delenv("INKPOST_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("INKPOST_DATA_DIR", raising=False)
     monkeypatch.setattr("inkpost.server.MCPServer.run", fake_run)
     config = _config(tmp_path)
     main(["serve", "--transport", "stdio", "--config", str(config)])

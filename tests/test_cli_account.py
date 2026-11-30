@@ -42,6 +42,8 @@ def test_http_transport_requires_a_verifier_and_stdio_does_not(
         seen.append(token_verifier)
         return real(config, service=service, token_verifier=token_verifier)
 
+    monkeypatch.delenv("INKPOST_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("INKPOST_DATA_DIR", raising=False)
     monkeypatch.setattr("inkpost.cli.build_server", spy)
     monkeypatch.setattr("inkpost.server.MCPServer.run", lambda *args, **kwargs: None)
     config = _config(tmp_path)

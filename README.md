@@ -4,9 +4,9 @@
 
 A local MCP server for personal mail. Stage 1 speaks IMAP and SMTP for NetEase (126 / 163) and QQ, and exposes the mailbox to any MCP client, including Grok.
 
-阶段一不包含 Outlook / OAuth。`OAuth2Auth` 只是 XOAUTH2 的扩展点，调用会抛出 `NotImplementedError`。
+邮箱登录仍然不用 Outlook / XOAUTH2。`OAuth2Auth` 只是邮箱 XOAUTH2 的扩展点，调用会抛出 `NotImplementedError`。MCP 的 HTTP 端口在配置了 `public_url` 之后是 OAuth 2.1 授权服务器，手动 Bearer 令牌仍然可用。
 
-Stage 1 does not implement Outlook or OAuth. `OAuth2Auth` is only the XOAUTH2 extension point and raises `NotImplementedError`.
+Mailbox login does not use Outlook or XOAUTH2. `OAuth2Auth` is only that extension point and raises `NotImplementedError`. The MCP HTTP port is an OAuth 2.1 authorization server once `public_url` is set. Manual Bearer tokens still work.
 
 ## 安装 / Install
 
@@ -132,9 +132,32 @@ Servers: `imap.qq.com:993` and `smtp.qq.com:465`, SSL.
 .venv/bin/inkpost serve --transport http --host 127.0.0.1 --port 8000 --data-dir ~/.local/share/inkpost --config config.toml
 ```
 
-stdio 给本机客户端用，不需要 token。HTTP 是 Streamable HTTP，默认 `http://127.0.0.1:8000/mcp`，必须带 `Authorization: Bearer <token>`。token 在下面的控制台里生成。没配数据目录时，所有 HTTP 请求都会 401。
+stdio 给本机客户端用，不需要 token。HTTP 是 Streamable HTTP，默认 `http://127.0.0.1:8000/mcp`。没配 `public_url` 时必须带手动 `Authorization: Bearer <token>`（在控制台生成）。配了之后，Grok 和 Cursor 走 OAuth，手动令牌仍然能用。没配数据目录时，所有 HTTP 请求都会 401。
 
-stdio is for a local client and needs no token. HTTP is Streamable HTTP, by default `http://127.0.0.1:8000/mcp`, and requires `Authorization: Bearer <token>`. Create the token in the console below. With no data directory every HTTP request is rejected with 401.
+stdio is for a local client and needs no token. HTTP is Streamable HTTP, by default `http://127.0.0.1:8000/mcp`. Without `public_url` it requires a manual `Authorization: Bearer <token>` from the console. With `public_url`, Grok and Cursor use OAuth, and manual tokens still work. With no data directory every HTTP request is rejected with 401.
+
+### OAuth（Grok / Cursor）
+
+在 `config.toml` 或环境变量里写公网地址。它是 issuer，也是资源地址的来源。MCP 地址是这个地址加上 `/mcp`。
+
+Set the public origin in `config.toml` or the environment. It is the issuer. The MCP URL is that origin plus `/mcp`.
+
+```toml
+[server]
+public_url = "https://mail.example.com"
+```
+
+```bash
+export INKPOST_PUBLIC_URL='https://mail.example.com'
+```
+
+环境变量优先。反代时必须配置，而且只反代 MCP 端口（默认 8000），要把 `/.well-known/*`、`/authorize`、`/token`、`/register`、`/revoke` 和 `/oauth/consent` 一起转过去。不要反代控制台。默认不信任 `X-Forwarded-For`；只有把代理 IP 写进 `[server] trusted_proxies` 或 `INKPOST_TRUSTED_PROXIES` 才会采用。同意页的失败计数和控制台登录是分开的。Grok Bot 里填 `https://mail.example.com/mcp`。
+
+The environment variable wins. A reverse proxy must be configured, and it must proxy only the MCP port (8000 by default), including `/.well-known/*`, `/authorize`, `/token`, `/register`, `/revoke`, and `/oauth/consent`. Do not proxy the console. `X-Forwarded-For` is ignored unless the proxy IP is listed in `[server] trusted_proxies` or `INKPOST_TRUSTED_PROXIES`. Consent failures and console logins are counted separately. In Grok Bot, use `https://mail.example.com/mcp`.
+
+没配 `public_url` 时 OAuth 路由不会挂上，日志会说明怎么配置，HTTP 只接受手动 Bearer 令牌。授权页在 MCP 端口，用控制台的同一口令，连续失败和登录共用次数。
+
+Without `public_url`, OAuth routes are not mounted, the log says how to set it, and HTTP accepts only manual Bearer tokens. The consent page is on the MCP port and uses the console password. Failed attempts share the console's login limit.
 
 ## 接到 Grok / MCP 客户端
 
@@ -317,9 +340,9 @@ docker compose -f docker-compose.example.yml up --build
 
 Docker Desktop（macOS/Windows）、rootless Docker、经 `docker-proxy` 转发的连接，以及前面再挂一层反向代理时，进程看到的来源地址往往是私网网关（例如 `172.17.0.1` 或 `192.168.65.1`），不是真实客户端。控制台不读取 `X-Forwarded-For`。这种部署下，应用层的「只允许局域网」检查会把公网请求当成私网请求放行，不能依赖它。把控制台端口绑在宿主机的局域网 IP 上，而不是 `0.0.0.0`。
 
-只给 MCP 端口做反向代理，不要反代控制台端口。控制台请用局域网 IP 直接打开。反代控制台会让所有人看起来都来自私网，登录限速也会算到代理那一个地址上，连续输错几次就能把管理员锁在门外。
+只给 MCP 端口做反向代理，不要反代控制台端口。反代要覆盖 `/.well-known/*`、`/register`、`/authorize`、`/token` 和 `/oauth/consent`。控制台请用局域网 IP 直接打开。反代控制台会让所有人看起来都来自私网，登录限速也会算到代理那一个地址上，连续输错几次就能把管理员锁在门外。配了域名后设置 `INKPOST_PUBLIC_URL=https://mail.example.com`，Grok Bot 填 `https://mail.example.com/mcp`。
 
-Reverse-proxy the MCP port only. Do not put the console behind a reverse proxy. Open the console directly on the LAN IP. A proxy makes every visitor look private, and failed logins then share one rate-limit bucket.
+Reverse-proxy the MCP port only, including `/.well-known/*`, `/register`, `/authorize`, `/token`, and `/oauth/consent`. Do not put the console behind a reverse proxy. Open the console directly on the LAN IP. A proxy makes every visitor look private, and failed logins then share one rate-limit bucket. After the domain is in place, set `INKPOST_PUBLIC_URL=https://mail.example.com` and point Grok Bot at `https://mail.example.com/mcp`.
 
 On Docker Desktop (macOS/Windows), rootless Docker, connections forwarded by `docker-proxy`, or behind a reverse proxy, the process often sees a private gateway address (for example `172.17.0.1` or `192.168.65.1`) instead of the real client. The console does not read `X-Forwarded-For`. In those setups the in-app LAN check treats public clients as private and must not be relied on. Bind the console port to the host's LAN address, not `0.0.0.0`.
 

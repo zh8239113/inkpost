@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from inkpost.console import LOGIN_LIMIT, ConsoleApp, client_is_private
+from inkpost.console import ConsoleApp, client_is_private
 from inkpost.errors import AuthFailed, ConfigError
 from inkpost.probe import probe_account
+from inkpost.throttle import LOGIN_LIMIT
 from inkpost.vault import DataStore, build_account_record
 from tests.fakes import FakeImap, FakeSmtp
 

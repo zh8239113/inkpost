@@ -3,6 +3,14 @@
 # The account console (inkpost up) can store authorization codes in its data directory instead.
 # 账号控制台（inkpost up）也可以把授权码加密存在数据目录里，而不写进这个文件。
 
+# [server]
+# public_url = "https://mail.example.com"
+# trusted_proxies = ["10.0.0.1"]
+# Or set INKPOST_PUBLIC_URL. Required behind a reverse proxy. OAuth stays off when this is empty.
+# trusted_proxies / INKPOST_TRUSTED_PROXIES defaults to empty, so X-Forwarded-For is ignored.
+# 也可以用环境变量 INKPOST_PUBLIC_URL。反代时必须填写。留空则只接受手动 Bearer 令牌。
+# 不写 trusted_proxies 就不信任 X-Forwarded-For。
+
 [features]
 # send_email is off until you set this to true. The tool is not registered when false.
 # 默认关闭。只有设为 true 时才会注册 send_email 工具，且仅 mode = "full" 的账号可发送。

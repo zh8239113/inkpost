@@ -138,6 +138,101 @@ def render_setup(*, csrf: str, error: str | None) -> str:
     )
 
 
+def render_oauth_consent(
+    *,
+    csrf: str = "",
+    txn: str = "",
+    client_name: str = "",
+    redirect_uri: str = "",
+    needs_password: bool = False,
+    error: str | None = None,
+) -> str:
+    """Consent page served on the MCP port. Names and redirect URIs are escaped."""
+    problem = f"<p class='error'>{esc(error)}</p>" if error else ""
+    if not txn:
+        body = problem or "<p>没有可以确认的授权请求。</p>"
+    elif not needs_password:
+        body = f"""
+        {problem}
+        <p>客户端 <strong>{esc(client_name)}</strong></p>
+        <p>回调地址 <code>{esc(redirect_uri)}</code></p>
+        <p>请先在控制台设置管理员口令，再回到这里同意授权。</p>
+        <form method="post" action="/oauth/consent">
+          <input type="hidden" name="csrf" value="{esc(csrf)}">
+          <input type="hidden" name="txn" value="{esc(txn)}">
+          <button type="submit" name="decision" value="deny">拒绝</button>
+        </form>
+        """
+    else:
+        body = f"""
+        {problem}
+        <p>客户端 <strong>{esc(client_name)}</strong> 想访问这台 Inkpost 的邮箱工具。</p>
+        <p>回调地址 <code>{esc(redirect_uri)}</code></p>
+        <form method="post" action="/oauth/consent">
+          <input type="hidden" name="csrf" value="{esc(csrf)}">
+          <input type="hidden" name="txn" value="{esc(txn)}">
+          <label>管理员口令
+            <input type="password" name="password" autocomplete="current-password">
+          </label>
+          <button type="submit" name="decision" value="allow">同意授权</button>
+          <button type="submit" name="decision" value="deny">拒绝</button>
+        </form>
+        """
+    return f"""<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>授权 · Inkpost</title>
+<style>
+body {{
+  margin: 0; background: #f4f0e8; color: #1c1917;
+  font: 16px/1.5 "PingFang SC", "Noto Sans SC", sans-serif;
+}}
+main {{ width: min(640px, calc(100% - 32px)); margin: 32px auto; }}
+form {{ background: #fffdf8; border: 1px solid #e6dfd2; border-radius: 12px; padding: 16px; }}
+label {{ display: block; margin: 12px 0; }}
+input {{
+  display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
+  border: 1px solid #d6d0c4; border-radius: 8px; font: inherit;
+}}
+button {{
+  background: #7c2d12; color: #fffdf8; border: 0; border-radius: 8px;
+  padding: 8px 14px; font: inherit; cursor: pointer; margin-right: 8px;
+}}
+code {{ word-break: break-all; }}
+.error {{ background: #fde8e6; color: #9f1239; padding: 8px 10px; border-radius: 8px; }}
+</style>
+</head>
+<body><main><h1>授权访问</h1>{body}</main></body>
+</html>
+"""
+
+
+def render_oauth_return(*, redirect_uri: str) -> str:
+    """200 page that navigates to the client. A form 302 is blocked by CSP in Chrome."""
+    href = esc(redirect_uri)
+    return f"""<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0;url={href}">
+<title>返回客户端 · Inkpost</title>
+</head>
+<body>
+<main>
+<p>正在返回客户端。</p>
+<p>如果没有自动跳转，请点下面的链接。</p>
+<p><a href="{href}">返回客户端</a></p>
+</main>
+</body>
+</html>
+"""
+
+
 def render_home(
     *,
     csrf: str,
@@ -147,6 +242,7 @@ def render_home(
     reveal: str | None,
     mcp_url: str,
     send_email: bool,
+    oauth_clients: tuple[tuple[str, str, str, str], ...] = (),
 ) -> str:
     rows = "\n".join(_account_row(item, csrf, send_email=send_email) for item in accounts) or (
         "<tr><td colspan='5' class='hint'>还没有账号。</td></tr>"
@@ -190,6 +286,7 @@ def render_home(
             <tbody>{token_rows}</tbody>
           </table>
         </section>
+        {_oauth_clients(oauth_clients)}
         """,
     )
 
@@ -445,6 +542,29 @@ def render_confirm(
 
 def _csrf(token: str) -> str:
     return f"<input type='hidden' name='csrf' value='{esc(token)}'>"
+
+
+def _oauth_clients(clients: tuple[tuple[str, str, str, str], ...]) -> str:
+    if clients:
+        rows = "\n".join(
+            "<tr>"
+            f"<td>{esc(name)}</td><td>{esc(registered)}</td><td>{esc(used)}</td>"
+            f"<td><a class='danger' href='/oauth-clients/{esc(client_id)}/revoke'>吊销</a></td>"
+            "</tr>"
+            for client_id, name, registered, used in clients
+        )
+    else:
+        rows = "<tr><td colspan='4' class='hint'>还没有通过 OAuth 授权的客户端。</td></tr>"
+    return f"""
+        <section>
+          <h2>已授权的客户端</h2>
+          <p class="hint">通过 OAuth 连接的客户端。吊销后，它的访问令牌和刷新令牌会立刻失效。</p>
+          <table>
+            <thead><tr><th>客户端</th><th>注册时间</th><th>最近使用</th><th></th></tr></thead>
+            <tbody>{rows}</tbody>
+          </table>
+        </section>
+    """
 
 
 def _toolbar(csrf: str) -> str:

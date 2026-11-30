@@ -13,7 +13,14 @@ from inkpost.config import Account, AppConfig, Features, load_config
 from inkpost.console import ConsoleApp
 from inkpost.directory import AccountDirectory
 from inkpost.errors import InkpostError
-from inkpost.mcpauth import DataStoreVerifier, DenyAllVerifier
+from inkpost.mcpauth import DenyAllVerifier
+from inkpost.oauth import (
+    BEARER_ONLY_HINT,
+    assemble_http,
+    build_mcp_app,
+    resolve_trusted_proxies,
+    uvicorn_proxy_kwargs,
+)
 from inkpost.probe import probe_account
 from inkpost.safety import reject_header_injection, scrub
 from inkpost.server import build_server
@@ -129,7 +136,7 @@ def _serve(args: argparse.Namespace) -> None:
     config = load_config(args.config)
     data_dir = resolve_data_dir(args.data_dir, home_default=False)
     if args.transport == "stdio":
-        server = _mcp_server(config, data_dir, http=False)
+        server = _mcp_server(config, data_dir)
         server.run("stdio")
         return
     if data_dir is None:
@@ -139,14 +146,10 @@ def _serve(args: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         server = build_server(config, token_verifier=DenyAllVerifier())
+        public_url = None
     else:
-        server = _mcp_server(config, data_dir, http=True)
-    server.run(
-        "streamable-http",
-        host=args.host,
-        port=args.port,
-        streamable_http_path="/mcp",
-    )
+        server, public_url = _http_server(config, data_dir)
+    _run_http(server, args.host, args.port, public_url, resolve_trusted_proxies(config))
 
 
 def _console(args: argparse.Namespace) -> None:
@@ -181,7 +184,7 @@ def _up(args: argparse.Namespace) -> None:
     directory = AccountDirectory(config, store)
     directory.accounts()
     service = MailService(config, directory=directory)
-    mcp = build_server(config, service=service, token_verifier=DataStoreVerifier(store))
+    mcp, public_url = assemble_http(config, service, store)
     app = ConsoleApp(
         store,
         reserved_ids=lambda: {item.id for item in config.accounts},
@@ -194,13 +197,9 @@ def _up(args: argparse.Namespace) -> None:
     console = app.serve_in_thread(args.console_host, args.console_port)
     _announce_console(args.console_host, args.console_port, store.admin_is_set(), app.setup_code)
     print(f"inkpost: MCP http://{args.host}:{args.port}/mcp", file=sys.stderr)
+    _announce_oauth(public_url)
     try:
-        mcp.run(
-            "streamable-http",
-            host=args.host,
-            port=args.port,
-            streamable_http_path="/mcp",
-        )
+        _run_http(mcp, args.host, args.port, public_url, resolve_trusted_proxies(config))
     finally:
         console.shutdown()
         console.server_close()
@@ -267,7 +266,47 @@ def _read_code(args: argparse.Namespace) -> str:
     return code
 
 
-def _mcp_server(config: AppConfig, data_dir: Path | None, *, http: bool):
+def _http_server(config: AppConfig, data_dir: Path):
+    store = open_data_store(data_dir)
+    apply_admin_env(store)
+    directory = AccountDirectory(config, store)
+    directory.accounts()
+    service = MailService(config, directory=directory)
+    server, public_url = assemble_http(config, service, store)
+    _announce_oauth(public_url)
+    return server, public_url
+
+
+def _announce_oauth(public_url: str | None) -> None:
+    if public_url:
+        print(f"inkpost: OAuth issuer {public_url}", file=sys.stderr)
+        print(f"inkpost: Grok / Cursor MCP URL {public_url}/mcp", file=sys.stderr)
+        return
+    print(f"inkpost: {BEARER_ONLY_HINT}", file=sys.stderr)
+
+
+def _run_http(
+    server,
+    host: str,
+    port: int,
+    public_url: str | None,
+    proxies: tuple[str, ...] = (),
+) -> None:
+    if public_url is None:
+        server.run(
+            "streamable-http",
+            host=host,
+            port=port,
+            streamable_http_path="/mcp",
+        )
+        return
+    import uvicorn
+
+    app = build_mcp_app(server, public_url=public_url, host=host)
+    uvicorn.run(app, host=host, port=port, **uvicorn_proxy_kwargs(proxies))
+
+
+def _mcp_server(config: AppConfig, data_dir: Path | None):
     if data_dir is None:
         return build_server(config)
     store = open_data_store(data_dir)
@@ -275,8 +314,7 @@ def _mcp_server(config: AppConfig, data_dir: Path | None, *, http: bool):
     directory = AccountDirectory(config, store)
     directory.accounts()
     service = MailService(config, directory=directory)
-    verifier = DataStoreVerifier(store) if http else None
-    return build_server(config, service=service, token_verifier=verifier)
+    return build_server(config, service=service)
 
 
 def _optional_config(path: str | None) -> AppConfig:
