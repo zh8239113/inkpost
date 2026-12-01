@@ -79,7 +79,7 @@ CODE_TTL = 10 * 60
 SCOPE = "mail"
 MAX_CLIENTS = 50
 MAX_CLIENT_NAME = 64
-MAX_REDIRECTS = 5
+MAX_REDIRECTS = 10
 MAX_REDIRECT_LEN = 512
 REGISTER_BODY_LIMIT = 8 * 1024
 PENDING_PER_CLIENT = 5
@@ -115,7 +115,10 @@ _DANGEROUS_SCHEMES = frozenset(
     }
 )
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
-_BULKY_FIELDS = ("logo_uri", "jwks", "jwks_uri")
+# Accepted on registration but dropped: never stored, echoed, or shown.
+# Grok Bot (Cursor) sends logo_uri in its DCR metadata.
+_DROPPED_FIELDS = ("logo_uri", "jwks", "jwks_uri")
+MAX_LOGGED_REASON = 200
 BEARER_ONLY_HINT = (
     "OAuth 未开启。请在 config.toml 设置 [server] public_url，或设置环境变量 "
     "INKPOST_PUBLIC_URL（例如 https://mail.example.com）。反代时必须配置。"
@@ -295,6 +298,8 @@ class OAuthStore:
         dumped = client.model_dump(mode="json")
         dumped.pop("client_secret", None)
         dumped.pop("client_secret_expires_at", None)
+        for field in _DROPPED_FIELDS:
+            dumped.pop(field, None)
 
         def mutate(data: dict[str, Any]) -> bool:
             rows = [row for row in data["clients"] if row.get("client_id") != client.client_id]
@@ -962,12 +967,21 @@ class InkpostAuthorizationServer:
             return _oauth_error(429, "invalid_client_metadata", "too many registrations")
         body = await request.body()
         if len(body) > REGISTER_BODY_LIMIT:
-            return _oauth_error(413, "invalid_client_metadata", "registration body is too large")
-        problem = _registration_problem(body)
-        if problem:
-            return _oauth_error(400, "invalid_client_metadata", problem)
+            response = _oauth_error(
+                413, "invalid_client_metadata", "registration body is too large"
+            )
+            _log_registration_failure(ip, response)
+            return response
+        payload, problem = _registration_payload(body)
+        if problem or payload is None:
+            response = _oauth_error(400, "invalid_client_metadata", problem or "invalid body")
+            _log_registration_failure(ip, response)
+            return response
         handler = RegistrationHandler(self, options=self._registration_options)
-        return await handler.handle(request)
+        response = await handler.handle(_with_body(request, json.dumps(payload).encode()))
+        if response.status_code >= 400:
+            _log_registration_failure(ip, response)
+        return response
 
     async def _revoke(self, request: Request) -> Response:
         try:
@@ -1192,13 +1206,21 @@ def _oauth_error(status: int, error: str, description: str) -> JSONResponse:
     )
 
 
-def _registration_problem(body: bytes) -> str | None:
+def _registration_payload(body: bytes) -> tuple[dict[str, Any] | None, str | None]:
+    """Check a DCR body and return it without the fields we never keep."""
     try:
         payload = json.loads(body)
-    except json.JSONDecodeError:
-        return "registration body must be JSON"
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None, "registration body must be JSON"
     if not isinstance(payload, dict):
-        return "registration body must be a JSON object"
+        return None, "registration body must be a JSON object"
+    problem = _registration_problem(payload)
+    if problem:
+        return None, problem
+    return {key: value for key, value in payload.items() if key not in _DROPPED_FIELDS}, None
+
+
+def _registration_problem(payload: dict[str, Any]) -> str | None:
     if payload.get("token_endpoint_auth_method") != "none":
         return "only public clients (token_endpoint_auth_method none) are accepted"
     name = payload.get("client_name")
@@ -1215,10 +1237,44 @@ def _registration_problem(body: bytes) -> str | None:
             f"redirect_uris must contain 1 to {MAX_REDIRECTS} URIs "
             f"of at most {MAX_REDIRECT_LEN} characters"
         )
-    for field in _BULKY_FIELDS:
-        if payload.get(field) not in (None, "", [], {}):
-            return f"{field} is not accepted"
     return None
+
+
+def _with_body(request: Request, body: bytes) -> Request:
+    """A copy of ``request`` whose body is ``body`` (the cleaned registration JSON)."""
+    sent = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal sent
+        if sent:
+            return {"type": "http.disconnect"}
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return Request(request.scope, receive)
+
+
+def _log_registration_failure(ip: str, response: Response) -> None:
+    """Log why /register refused a client: the error code and description only."""
+    error, description = "unknown", ""
+    try:
+        parsed = json.loads(bytes(response.body))
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+        parsed = None
+    if isinstance(parsed, dict):
+        error = str(parsed.get("error") or error)
+        description = str(parsed.get("error_description") or "")
+    _log.info(
+        "oauth registration rejected from %s: %s %s: %s",
+        ip,
+        response.status_code,
+        _printable(error)[:MAX_LOGGED_REASON],
+        _printable(description)[:MAX_LOGGED_REASON],
+    )
+
+
+def _printable(text: str) -> str:
+    return "".join(ch if ch.isprintable() else " " for ch in text)
 
 
 def _issuer_url(public_url: str) -> AnyHttpUrl:

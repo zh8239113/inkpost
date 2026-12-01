@@ -6,6 +6,7 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import re
 import time
 from pathlib import Path
@@ -22,6 +23,7 @@ from inkpost.errors import ConfigError
 from inkpost.oauth import (
     CONSENT_GLOBAL_BUCKET,
     MAX_CLIENTS,
+    MAX_REDIRECTS,
     OAuthStore,
     assemble_http,
     build_mcp_app,
@@ -543,7 +545,9 @@ def test_registration_limits_storage_and_public_revoke(tmp_path: Path) -> None:
         many = client.post(
             "/register",
             json={
-                "redirect_uris": [f"https://www.cursor.com/cb/{index}" for index in range(6)],
+                "redirect_uris": [
+                    f"https://www.cursor.com/cb/{index}" for index in range(MAX_REDIRECTS + 1)
+                ],
                 "token_endpoint_auth_method": "none",
             },
         )
@@ -689,6 +693,126 @@ def test_env_password_length_and_forwarded_header_switch(tmp_path: Path) -> None
         "proxy_headers": True,
         "forwarded_allow_ips": "10.0.0.8",
     }
+
+
+# https://cursor.com/oauth/mcp-client.json as fetched 2026-12-01, minus client_id: what Grok Bot
+# sends to /register. Inkpost used to answer 400 "logo_uri is not accepted".
+GROK_BOT_DCR = {
+    "client_name": "Cursor",
+    "client_uri": "https://cursor.com",
+    "logo_uri": (
+        "https://ptht05hbb1ssoooe.public.blob.vercel-storage.com/assets/uploads/cursorlogomcpv3.svg"
+    ),
+    "redirect_uris": [
+        "https://www.cursor.com/agents/mcp/oauth/callback",
+        "https://www.cursor.com/bot/mcp/oauth/callback",
+        "https://grok.com/connectors-oauth-exchange-code/",
+        "http://localhost:8787/callback",
+        "http://127.0.0.1:8787/callback",
+    ],
+    "grant_types": ["authorization_code", "refresh_token"],
+    "response_types": ["code"],
+    "token_endpoint_auth_method": "none",
+    "client_ip_ranges_uri": "https://cursor.com/oauth/mcp-client-ip-ranges.json",
+}
+
+
+def test_grok_bot_registration_is_accepted_without_logo(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="inkpost.oauth")
+    store = DataStore.open(tmp_path)
+    store.set_admin_password("correct-horse")
+    config = _config(tmp_path)
+    server, public = assemble_http(config, None, store, environ={"INKPOST_PUBLIC_URL": PUBLIC})
+    app = build_mcp_app(server, public_url=public, json_response=True, stateless_http=True)
+    with TestClient(app, base_url=PUBLIC, client=("127.0.0.1", 50000)) as client:
+        created = client.post("/register", json=GROK_BOT_DCR)
+        assert created.status_code == 201, created.text
+        echoed = created.json()
+        assert echoed["redirect_uris"] == GROK_BOT_DCR["redirect_uris"]
+        assert "client_secret" not in echoed
+        for field in ("logo_uri", "jwks", "jwks_uri"):
+            assert echoed.get(field) is None
+
+        signed = client.post(
+            "/register",
+            json={
+                **GROK_BOT_DCR,
+                "jwks_uri": "https://cursor.com/jwks.json",
+                "jwks": {"keys": [{"kty": "oct", "k": "AAAA"}]},
+            },
+        )
+        assert signed.status_code == 201, signed.text
+
+        saved = json.loads((tmp_path / "oauth.json").read_text(encoding="utf-8"))
+        assert len(saved["clients"]) == 2
+        for row in saved["clients"]:
+            for field in ("logo_uri", "jwks", "jwks_uri", "client_ip_ranges_uri"):
+                assert field not in row
+        raw = (tmp_path / "oauth.json").read_text(encoding="utf-8")
+        assert "cursorlogomcpv3" not in raw
+        assert "jwks.json" not in raw
+
+        client_id = echoed["client_id"]
+        verifier, challenge = _pkce()
+        callback = "https://www.cursor.com/bot/mcp/oauth/callback"
+        start = client.get(
+            "/authorize",
+            params=_authorize_params(client_id, challenge, callback),
+            follow_redirects=False,
+        )
+        consent = urlsplit(start.headers["location"])
+        page = client.get(f"{consent.path}?{consent.query}")
+        assert page.status_code == 200
+        assert "Cursor" in page.text
+        assert "cursorlogomcpv3" not in page.text
+        agreed = client.post(
+            "/oauth/consent",
+            data={
+                "csrf": _input(page.text, "csrf"),
+                "txn": parse_qs(consent.query)["txn"][0],
+                "decision": "allow",
+                "password": "correct-horse",
+            },
+            follow_redirects=False,
+        )
+        assert agreed.status_code == 200
+        returned = urlsplit(_return_url(agreed.text))
+        assert f"{returned.scheme}://{returned.netloc}{returned.path}" == callback
+        issued = client.post(
+            "/token",
+            data={
+                "grant_type": "authorization_code",
+                "code": parse_qs(returned.query)["code"][0],
+                "redirect_uri": callback,
+                "client_id": client_id,
+                "code_verifier": verifier,
+                "resource": RESOURCE,
+            },
+        )
+        assert issued.status_code == 200, issued.text
+        status, _body = _initialize(client, issued.json()["access_token"])
+        assert status == 200
+
+        caplog.clear()
+        refused = client.post(
+            "/register",
+            json={**GROK_BOT_DCR, "client_name": "secret-looking-name", "scope": "openid"},
+        )
+        assert refused.status_code == 400
+        assert "oauth registration rejected from 127.0.0.1: 400 invalid_client_metadata" in (
+            caplog.text
+        )
+        assert "Requested scopes are not valid: openid" in caplog.text
+        assert "secret-looking-name" not in caplog.text
+        caplog.clear()
+        public_only = client.post(
+            "/register", json={**GROK_BOT_DCR, "token_endpoint_auth_method": "client_secret_post"}
+        )
+        assert public_only.status_code == 400
+        assert "only public clients" in caplog.text
+        assert "cursor.com/bot" not in caplog.text
 
 
 def _config(tmp_path: Path) -> AppConfig:
