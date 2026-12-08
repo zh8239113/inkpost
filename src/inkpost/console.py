@@ -801,7 +801,7 @@ class ConsoleApp:
 def _clock(stamp: int | None) -> str:
     if not stamp:
         return "还没有"
-    return datetime.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
+    return datetime.datetime.fromtimestamp(stamp, tz=datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _cookie(sid: str, *, clear: bool = False) -> str:

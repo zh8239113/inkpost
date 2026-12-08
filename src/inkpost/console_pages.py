@@ -185,6 +185,7 @@ def render_oauth_consent(
         "授权",
         f"<h1>授权访问</h1>{body}",
         linked_brand=False,
+        subtitle="邮箱 MCP 授权",
         include_script=False,
     )
 
@@ -204,6 +205,7 @@ def render_oauth_return(*, redirect_uri: str) -> str:
         </div>
         """,
         linked_brand=False,
+        subtitle="邮箱 MCP 授权",
         extra_head=meta,
         include_script=False,
     )
@@ -216,12 +218,7 @@ def render_home(
     flashes: list[tuple],
     send_email: bool,
     oauth_enabled: bool = False,
-    tokens: tuple[TokenInfo, ...] = (),
-    reveal: str | None = None,
-    mcp_url: str = "",
-    oauth_clients: tuple[tuple[str, str, str, str], ...] = (),
 ) -> str:
-    del tokens, reveal, mcp_url, oauth_clients
     if accounts:
         rows = "\n".join(_account_row(item, csrf, send_email=send_email) for item in accounts)
         listing = f"""
@@ -238,7 +235,12 @@ def render_home(
         listing = """
         <section class="panel">
           <div class="empty-state">
-            <p class="hint">还没有账号。</p>
+            <div>
+              <p class="hint">还没有账号。</p>
+              <p class="hint">
+                加好邮箱后，到 <a href="/tokens">访问令牌</a> 生成令牌，填进 AI 助手。
+              </p>
+            </div>
             <a class="button" href="/accounts/new">添加账号</a>
           </div>
         </section>
@@ -251,6 +253,9 @@ def render_home(
           <div>
             <h1>邮箱账号</h1>
             <p class="page-desc">管理交给 AI 助手访问的邮箱账号与读写权限。</p>
+            <p class="hint">
+              加好邮箱后，到 <a href="/tokens">访问令牌</a> 生成令牌，填进 AI 助手。
+            </p>
           </div>
           <a class="button" href="/accounts/new">添加账号</a>
         </div>
@@ -308,7 +313,8 @@ def render_tokens(
             <code>{esc(mcp_url)}</code>
             <button type="button" class="button secondary small" data-copy>复制</button>
           </div>
-          <p class="hint">在 AI 助手里添加 MCP 服务器，认证选 Bearer token，填下面生成的令牌。</p>
+          <p class="hint">在 AI 助手（例如 Grok）里添加 MCP 服务器，地址填上面这个
+          （注意是 MCP 的端口，不是控制台的端口），认证选 Bearer token，填你生成的令牌。</p>
           <p class="hint">配了 HTTPS 域名就填 <code>https://你的域名/mcp</code>。
           只给 MCP 端口做反向代理，不要反代控制台。</p>
         </section>
@@ -319,7 +325,7 @@ def render_tokens(
             <label>名称
               <input name="label" maxlength="40" placeholder="例如：家里的 Grok">
             </label>
-            <p class="hint">只是方便你辨认，例如这台手机或这个机器人。</p>
+            <p class="hint">只是方便你辨认，例如这台手机或这个机器人。完整令牌只显示一次。</p>
             <div class="form-actions">
               <button type="submit">生成令牌</button>
             </div>
@@ -425,7 +431,7 @@ def render_account_form(
     required = "" if editing else " required"
     segments = "\n".join(_provider_segment(value, label, provider) for value, label in _PROVIDERS)
     modes = "\n".join(_mode_choices(mode, send_email=send_email))
-    guides = "\n".join(_guide(item, provider) for item in _GUIDES)
+    guides = "\n".join(_guide(item, provider, opened=not editing) for item in _GUIDES)
     advanced_hidden = "" if provider == "custom" else " hidden"
     placeholder = _PLACEHOLDERS.get(provider, "name@example.com")
     outlook = "" if editing else _outlook()
@@ -556,8 +562,9 @@ def _outlook() -> str:
     return '<p class="hint outlook-note">微软邮箱（Outlook）登录还没做好，暂时不能添加。</p>'
 
 
-def _guide(item: dict[str, str], selected: str) -> str:
+def _guide(item: dict[str, str], selected: str, *, opened: bool = False) -> str:
     hidden = "" if item["id"] == selected else " hidden"
+    open_attr = " open" if opened else ""
     link = ""
     if item["href"]:
         link = (
@@ -565,7 +572,7 @@ def _guide(item: dict[str, str], selected: str) -> str:
             f"rel='noopener noreferrer'>{esc(item['link'])}</a></p>"
         )
     return (
-        f"<details class='guide' data-guide='{esc(item['id'])}'{hidden}>"
+        f"<details class='guide' data-guide='{esc(item['id'])}'{open_attr}{hidden}>"
         f"<summary>怎么拿授权码：{esc(item['title'])}</summary>"
         f"{link}{item['body']}</details>"
     )
@@ -641,13 +648,20 @@ def _account_row(item: AccountRecord, csrf: str, *, send_email: bool) -> str:
     )
 
 
+def _time_tag(value: str) -> str:
+    if len(value) >= 10 and value[:4].isdigit() and value[4] == "-":
+        safe = esc(value)
+        return f'<time datetime="{safe}">{safe}</time>'
+    return esc(value)
+
+
 def _token_row(item: TokenInfo) -> str:
     revoke = f"<a class='danger' href='/tokens/{esc(item.id)}/revoke'>吊销</a>"
     return (
         "<tr>"
         f"<td data-label='名称'>{esc(item.label)}</td>"
         f"<td data-label='开头'><code>{esc(item.prefix)}…</code></td>"
-        f"<td data-label='创建时间'>{esc(item.created)}</td>"
+        f"<td data-label='创建时间'>{_time_tag(item.created)}</td>"
         f"<td data-label='操作' class='actions'>{revoke}</td>"
         "</tr>"
     )
@@ -658,8 +672,8 @@ def _oauth_client_row(client_id: str, name: str, registered: str, used: str) -> 
     return (
         "<tr>"
         f"<td data-label='客户端'>{esc(name)}</td>"
-        f"<td data-label='注册时间'>{esc(registered)}</td>"
-        f"<td data-label='最近使用'>{esc(used)}</td>"
+        f"<td data-label='注册时间'>{_time_tag(registered)}</td>"
+        f"<td data-label='最近使用'>{_time_tag(used)}</td>"
         f"<td data-label='操作' class='actions'>{revoke}</td>"
         "</tr>"
     )

@@ -90,10 +90,7 @@ def test_login_failure_during_use_marks_the_account_red(tmp_path: Path) -> None:
     page = render_home(
         csrf="csrf-token",
         accounts=store.records(),
-        tokens=(),
         flashes=[],
-        reveal=None,
-        mcp_url="http://127.0.0.1:8000/mcp",
         send_email=True,
     )
     assert "is-failed" in page

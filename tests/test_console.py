@@ -1,4 +1,5 @@
 import http.client
+import inspect
 import logging
 import re
 import threading
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from inkpost.console import ConsoleApp, client_is_private
-from inkpost.console_pages import render_oauth_consent, render_oauth_return
+from inkpost.console_pages import render_home, render_oauth_consent, render_oauth_return
 from inkpost.errors import AuthFailed, ConfigError
 from inkpost.probe import probe_account
 from inkpost.throttle import LOGIN_LIMIT
@@ -215,6 +216,7 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
     assert "login.microsoftonline.com" not in page
     assert "https://mail.126.com/" in page
     assert "https://mail.qq.com/" in page
+    assert "<details class='guide' data-guide='126' open>" in page
     assert "邮箱地址" in page
     assert 'placeholder="yourname@126.com"' in page
     assert "不是登录密码" in page
@@ -265,10 +267,15 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
     assert any(call[0] == "ID" for call in imap.calls)
     assert store.get_secret("126") == "hidden-auth-code"
     assert "可存草稿" in client.text(created)
+    assert '加好邮箱后，到 <a href="/tokens">访问令牌</a>' in client.text(created)
     assert "不要反代控制台" not in client.text(created)
     assert "hidden-auth-code" not in client.text(created)
     tokens_page = client.text(client.get("/tokens"))
     assert "http://127.0.0.1:8000/mcp" in tokens_page
+    assert "（例如 Grok）" in tokens_page
+    assert "注意是 MCP 的端口" in tokens_page
+    assert "不是控制台的端口" in tokens_page
+    assert "完整令牌只显示一次" in tokens_page
     assert "不要反代控制台" in tokens_page
     assert "data-copy" in tokens_page
     assert "hidden-auth-code" not in tokens_page
@@ -277,6 +284,8 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
     edit = client.get("/accounts/126/edit")
     assert "hidden-auth-code" not in client.text(edit)
     assert "微软邮箱（Outlook）登录还没做好" not in client.text(edit)
+    assert "<details class='guide' data-guide='126'>" in client.text(edit)
+    assert "<details class='guide' data-guide='126' open" not in client.text(edit)
     assert 'type="password"' in client.text(edit)
     outlook = client.post(
         "/accounts",
@@ -370,9 +379,18 @@ def test_token_is_shown_once(tmp_path: Path) -> None:
         client.post("/login", {"csrf": _csrf(client.text(login)), "password": "correct-horse"})
     )
     tokens_before = client.text(client.get("/tokens"))
-    shown = client.follow(client.post("/tokens", {"csrf": _csrf(tokens_before), "label": "grok"}))
+    create_resp = client.post(
+        "/tokens",
+        {"csrf": _csrf(tokens_before), "label": "Grok <img src=x onerror=1>"},
+    )
+    assert create_resp.status == 303
+    assert dict(create_resp.headers)["Location"] == "/tokens"
+    shown = client.follow(create_resp)
     body = client.text(shown)
+    assert "Grok &lt;img src=x onerror=1&gt;" in body
+    assert "<img src=x" not in body
     info = store.tokens()[0]
+    assert f'<time datetime="{info.created}">{info.created}</time>' in body
     reveal = body.split("class='reveal'", 1)[1]
     codes = re.findall(r"<code>(.*?)</code>", reveal)
     token = next(item for item in codes if item.startswith("ink_"))
@@ -382,7 +400,13 @@ def test_token_is_shown_once(tmp_path: Path) -> None:
     again = client.text(client.get("/tokens"))
     assert token not in again
     assert info.prefix in again
-    revoked = client.follow(client.post(f"/tokens/{info.id}/revoke", {"csrf": _csrf(again)}))
+    confirm_revoke = client.text(client.get(f"/tokens/{info.id}/revoke"))
+    assert "Grok &lt;img src=x onerror=1&gt;" in confirm_revoke
+    assert "<img src=x" not in confirm_revoke
+    revoke_resp = client.post(f"/tokens/{info.id}/revoke", {"csrf": _csrf(again)})
+    assert revoke_resp.status == 303
+    assert dict(revoke_resp.headers)["Location"] == "/tokens"
+    revoked = client.follow(revoke_resp)
     assert store.authenticate_token(token) is None
     assert "已吊销" in client.text(revoked)
     assert info.prefix not in client.text(revoked)
@@ -614,11 +638,23 @@ def test_csp_header_unchanged_and_shared_theme_features(tmp_path: Path) -> None:
         assert "prefers-color-scheme: dark" in html_text
         assert "max-width: 760px" in html_text
         assert "navigator.clipboard" in html_text
+        assert 'execCommand("copy")' in html_text
+        assert "已选中，请按 ⌘C / Ctrl+C" in html_text
+        assert "已复制" in html_text
+        assert "user-select: all" in html_text
+        assert "--segment-active:" in html_text
+        assert "th:last-child" in html_text
+        assert "time[datetime]" in html_text
+        assert 'document.documentElement.classList.add("js")' in html_text
+        assert "html.js .sidebar-nav:not(.is-open)" in html_text
         assert "sidebar-inner" in html_text
         assert "nav-chevron" in html_text
         assert "button.nav-toggle" in html_text
         assert "button.nav-link" in html_text
         assert "body::before" in html_text
+
+    home_params = set(inspect.signature(render_home).parameters)
+    assert home_params.isdisjoint({"tokens", "reveal", "mcp_url", "oauth_clients"})
 
     consent_html = render_oauth_consent(
         csrf="c",
@@ -628,10 +664,14 @@ def test_csp_header_unchanged_and_shared_theme_features(tmp_path: Path) -> None:
         needs_password=True,
     )
     assert "auth-card" in consent_html
+    assert "邮箱 MCP 授权" in consent_html
+    assert "邮箱控制台" not in consent_html
     assert "prefers-color-scheme: dark" in consent_html
     assert "<script" not in consent_html
 
     return_html = render_oauth_return(redirect_uri="http://localhost:8787/cb?code=1")
     assert "auth-card" in return_html
+    assert "邮箱 MCP 授权" in return_html
+    assert "邮箱控制台" not in return_html
     assert 'http-equiv="refresh"' in return_html
     assert "<script" not in return_html

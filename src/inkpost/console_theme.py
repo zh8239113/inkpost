@@ -29,24 +29,26 @@ CHEVRON_SVG = (
 THEME_CSS = """
 :root {
   color-scheme: light;
-  --background: #eef2f7;
+  --background: #e9eff7;
   --foreground: #1d1d1f;
-  --card: rgba(255, 255, 255, 0.64);
-  --card-solid: rgba(255, 255, 255, 0.82);
+  --card: rgba(255, 255, 255, 0.52);
+  --card-solid: rgba(255, 255, 255, 0.86);
   --card-foreground: #1d1d1f;
-  --sidebar: rgba(247, 249, 253, 0.68);
-  --muted: rgba(120, 128, 144, 0.11);
-  --muted-foreground: #5e6470;
-  --border: rgba(28, 34, 46, 0.11);
-  --border-subtle: rgba(28, 34, 46, 0.07);
-  --input: rgba(255, 255, 255, 0.78);
-  --input-border: rgba(28, 34, 46, 0.17);
+  --sidebar: rgba(244, 248, 254, 0.54);
+  --muted: rgba(116, 126, 144, 0.12);
+  --muted-foreground: #59606d;
+  --border: rgba(28, 36, 52, 0.12);
+  --border-subtle: rgba(28, 36, 52, 0.07);
+  --input: rgba(255, 255, 255, 0.74);
+  --input-border: rgba(28, 36, 52, 0.17);
+  --segment-active: rgba(255, 255, 255, 0.92);
+  --segment-active-border: rgba(28, 36, 52, 0.08);
   --primary: #0a84ff;
   --primary-hover: #0070e0;
   --primary-foreground: #ffffff;
-  --primary-soft: rgba(10, 132, 255, 0.13);
-  --secondary: rgba(255, 255, 255, 0.74);
-  --secondary-hover: rgba(255, 255, 255, 0.94);
+  --primary-soft: rgba(10, 132, 255, 0.14);
+  --secondary: rgba(255, 255, 255, 0.62);
+  --secondary-hover: rgba(255, 255, 255, 0.88);
   --secondary-foreground: #1d1d1f;
   --destructive: #d70015;
   --destructive-hover: #b80012;
@@ -57,13 +59,14 @@ THEME_CSS = """
   --dot-ok: #28cd41;
   --dot-failed: #ff3b30;
   --dot-muted: #8e8e93;
-  --blob-1: rgba(164, 198, 248, 0.42);
-  --blob-2: rgba(196, 210, 242, 0.36);
-  --blob-3: rgba(178, 222, 232, 0.30);
+  --blob-1: rgba(118, 174, 250, 0.55);
+  --blob-2: rgba(154, 178, 244, 0.48);
+  --blob-3: rgba(126, 206, 224, 0.44);
   --radius: 12px;
   --radius-sm: 8px;
-  --shadow: 0 8px 28px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.07);
+  --shadow: 0 8px 28px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08);
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -78,24 +81,26 @@ THEME_CSS = """
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --background: #11141a;
+    --background: #0f131a;
     --foreground: #f2f4f8;
-    --card: rgba(30, 34, 43, 0.66);
-    --card-solid: rgba(38, 43, 54, 0.86);
+    --card: rgba(28, 33, 44, 0.54);
+    --card-solid: rgba(42, 48, 62, 0.88);
     --card-foreground: #f2f4f8;
-    --sidebar: rgba(24, 27, 35, 0.72);
+    --sidebar: rgba(20, 24, 33, 0.58);
     --muted: rgba(255, 255, 255, 0.08);
-    --muted-foreground: #9aa1ae;
-    --border: rgba(255, 255, 255, 0.11);
+    --muted-foreground: #9ea6b4;
+    --border: rgba(255, 255, 255, 0.12);
     --border-subtle: rgba(255, 255, 255, 0.07);
-    --input: rgba(18, 21, 28, 0.72);
+    --input: rgba(16, 19, 26, 0.70);
     --input-border: rgba(255, 255, 255, 0.16);
+    --segment-active: rgba(255, 255, 255, 0.18);
+    --segment-active-border: rgba(255, 255, 255, 0.16);
     --primary: #409cff;
     --primary-hover: #5cabff;
     --primary-foreground: #ffffff;
-    --primary-soft: rgba(64, 156, 255, 0.18);
-    --secondary: rgba(255, 255, 255, 0.08);
-    --secondary-hover: rgba(255, 255, 255, 0.14);
+    --primary-soft: rgba(64, 156, 255, 0.20);
+    --secondary: rgba(255, 255, 255, 0.09);
+    --secondary-hover: rgba(255, 255, 255, 0.15);
     --secondary-foreground: #f2f4f8;
     --destructive: #ff6961;
     --destructive-hover: #ff827b;
@@ -106,11 +111,12 @@ THEME_CSS = """
     --dot-ok: #30d158;
     --dot-failed: #ff6961;
     --dot-muted: #8e8e93;
-    --blob-1: rgba(36, 82, 148, 0.28);
-    --blob-2: rgba(54, 68, 120, 0.22);
-    --blob-3: rgba(30, 92, 108, 0.20);
-    --shadow: 0 10px 32px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.24);
-    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.28);
+    --blob-1: rgba(38, 104, 204, 0.38);
+    --blob-2: rgba(72, 88, 168, 0.32);
+    --blob-3: rgba(32, 124, 148, 0.30);
+    --shadow: 0 10px 32px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24),
+      inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.32);
   }
 }
 
@@ -146,9 +152,9 @@ body::before {
   pointer-events: none;
   background-color: var(--background);
   background-image:
-    radial-gradient(50vh circle at 14% 18%, var(--blob-1), transparent 70%),
-    radial-gradient(52vh circle at 86% 22%, var(--blob-2), transparent 70%),
-    radial-gradient(42vh circle at 65% 66%, var(--blob-3), transparent 70%);
+    radial-gradient(52vh circle at 16% 20%, var(--blob-1), transparent 70%),
+    radial-gradient(54vh circle at 82% 24%, var(--blob-2), transparent 70%),
+    radial-gradient(44vh circle at 52% 64%, var(--blob-3), transparent 70%);
   background-repeat: no-repeat;
 }
 
@@ -492,9 +498,10 @@ legend {
 }
 
 .seg-option input:checked + span {
-  background: var(--card-solid);
+  background: var(--segment-active);
   color: var(--foreground);
-  box-shadow: var(--shadow-sm);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--segment-active-border);
 }
 
 .seg-option input:focus-visible + span {
@@ -733,6 +740,10 @@ th {
   padding-top: 4px;
 }
 
+th:last-child {
+  text-align: right;
+}
+
 tbody tr:last-child td {
   border-bottom: 0;
 }
@@ -841,6 +852,13 @@ td.actions form {
   padding: 0;
   flex: 1;
   min-width: 0;
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+.copy-box button {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .empty-state {
@@ -906,7 +924,7 @@ td.actions form {
     display: inline-flex;
   }
 
-  .sidebar-nav.is-collapsed {
+  html.js .sidebar-nav:not(.is-open) {
     display: none;
   }
 
@@ -1021,23 +1039,29 @@ THEME_JS = """
   var toggle = document.getElementById("nav-toggle");
   var nav = document.getElementById("sidebar-nav");
   if (toggle && nav) {
-    if (window.matchMedia && window.matchMedia("(max-width: 760px)").matches) {
-      nav.classList.add("is-collapsed");
-      toggle.setAttribute("aria-expanded", "false");
-    }
+    toggle.setAttribute("aria-expanded", "false");
     toggle.addEventListener("click", function () {
-      var collapsed = nav.classList.toggle("is-collapsed");
-      toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      var open = nav.classList.toggle("is-open");
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
     });
   }
 
   document.querySelectorAll("[data-copy]").forEach(function (btn) {
+    var timer = null;
+    function flashLabel(label, ms) {
+      if (timer) clearTimeout(timer);
+      btn.textContent = label;
+      timer = setTimeout(function () {
+        btn.textContent = "复制";
+        timer = null;
+      }, ms);
+    }
     btn.addEventListener("click", function () {
       var box = btn.closest(".copy-box");
       var code = box ? box.querySelector("code") : null;
       if (!code) return;
       var text = code.textContent || "";
-      function selectText() {
+      function selectCode() {
         try {
           var range = document.createRange();
           range.selectNodeContents(code);
@@ -1045,32 +1069,90 @@ THEME_JS = """
           if (sel) {
             sel.removeAllRanges();
             sel.addRange(range);
+            return true;
           }
         } catch (_e) {}
+        return false;
+      }
+      function execCopy(value) {
+        var ta = document.createElement("textarea");
+        ta.value = value;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "-9999px";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        try {
+          ta.focus();
+          ta.select();
+          ta.setSelectionRange(0, value.length);
+          if (document.execCommand && document.execCommand("copy")) {
+            return true;
+          }
+        } catch (_e) {
+        } finally {
+          document.body.removeChild(ta);
+        }
+        selectCode();
+        try {
+          return !!(document.execCommand && document.execCommand("copy"));
+        } catch (_e) {
+          return false;
+        }
       }
       function markCopied() {
-        btn.textContent = "已复制";
-        setTimeout(function () {
-          btn.textContent = "复制";
-        }, 1600);
+        flashLabel("已复制", 1800);
+      }
+      function fallbackCopy() {
+        if (execCopy(text)) {
+          try {
+            var sel = window.getSelection();
+            if (sel) sel.removeAllRanges();
+          } catch (_e) {}
+          markCopied();
+        } else {
+          selectCode();
+          flashLabel("已选中，请按 ⌘C / Ctrl+C", 4000);
+        }
       }
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(markCopied, selectText);
+        navigator.clipboard.writeText(text).then(markCopied, fallbackCopy);
       } else {
-        selectText();
+        fallbackCopy();
       }
     });
+  });
+
+  function pad2(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+  document.querySelectorAll("time[datetime]").forEach(function (el) {
+    var raw = el.getAttribute("datetime") || "";
+    var dt = new Date(raw);
+    if (isNaN(dt.getTime())) return;
+    el.textContent =
+      dt.getFullYear() +
+      "-" +
+      pad2(dt.getMonth() + 1) +
+      "-" +
+      pad2(dt.getDate()) +
+      " " +
+      pad2(dt.getHours()) +
+      ":" +
+      pad2(dt.getMinutes());
+    el.title = raw;
   });
 })();
 """
 
 
-def _brand_html(*, linked: bool = True) -> str:
+def _brand_html(*, linked: bool = True, subtitle: str = "邮箱控制台") -> str:
+    sub = f'<span class="brand-sub">{esc(subtitle)}</span>' if subtitle else ""
     inner = (
         f'<span class="brand-mark">{LOGO_SVG}</span>'
         '<span class="brand-text">'
         '<span class="brand-title">Inkpost</span>'
-        '<span class="brand-sub">邮箱控制台</span>'
+        f"{sub}"
         "</span>"
     )
     if linked:
@@ -1096,7 +1178,7 @@ def _sidebar(*, csrf: str, active: str, oauth_enabled: bool) -> str:
         <div class="sidebar-top">
           {_brand_html(linked=True)}
           <button type="button" class="button secondary small nav-toggle"
-            id="nav-toggle" aria-expanded="true" aria-controls="sidebar-nav">菜单</button>
+            id="nav-toggle" aria-expanded="false" aria-controls="sidebar-nav">菜单</button>
         </div>
         <nav class="sidebar-nav" id="sidebar-nav" aria-label="主导航">
           <details class="nav-group" data-nav-group="mail" open>
@@ -1145,6 +1227,7 @@ def page_shell(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>{esc(title)} · Inkpost</title>
+<script>document.documentElement.classList.add("js");</script>
 <style>{THEME_CSS}</style>
 </head>
 <body>
@@ -1167,6 +1250,7 @@ def card_shell(
     body: str,
     *,
     linked_brand: bool = False,
+    subtitle: str = "邮箱控制台",
     extra_head: str = "",
     include_script: bool = False,
 ) -> str:
@@ -1183,7 +1267,7 @@ def card_shell(
 </head>
 <body>
 <div class="card-shell">
-  {_brand_html(linked=linked_brand)}
+  {_brand_html(linked=linked_brand, subtitle=subtitle)}
   <main class="auth-card">
     {body}
   </main>

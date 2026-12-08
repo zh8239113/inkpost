@@ -393,15 +393,18 @@ def test_oauth_flow_refresh_replay_and_revoke(tmp_path: Path) -> None:
         clients_page = session.get("/oauth-clients")
         assert clients_page.status == 200
         assert "Grok &lt;bot&gt;" in session.text(clients_page)
+        assert "<time datetime=" in session.text(clients_page)
         confirm = session.get(f"/oauth-clients/{client_id}/revoke")
         assert confirm.status == 200
         assert "确定吊销" in session.text(confirm)
-        revoked = session.follow(
-            session.post(
-                f"/oauth-clients/{client_id}/revoke",
-                {"csrf": _csrf(session.text(confirm))},
-            )
+        assert 'href="/oauth-clients"' in session.text(confirm)
+        revoke_resp = session.post(
+            f"/oauth-clients/{client_id}/revoke",
+            {"csrf": _csrf(session.text(confirm))},
         )
+        assert revoke_resp.status == 303
+        assert dict(revoke_resp.headers)["Location"] == "/oauth-clients"
+        revoked = session.follow(revoke_resp)
         assert "客户端已吊销" in session.text(revoked)
         assert client_id not in session.text(revoked)
         status, _body = _initialize(client, live)
