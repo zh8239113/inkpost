@@ -60,3 +60,34 @@ def test_missing_config_exits(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["serve", "--config", str(tmp_path / "missing.toml")])
     assert exc.value.code == 2
+
+
+def test_console_cli_passes_oauth_enabled_flag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[bool | None] = []
+
+    class FakeServer:
+        def serve_forever(self) -> None:
+            return
+
+    class FakeConsoleApp:
+        setup_code = None
+
+        def __init__(self, store, **kwargs) -> None:
+            seen.append(kwargs.get("oauth_enabled"))
+
+        def make_server(self, host: str, port: int) -> FakeServer:
+            return FakeServer()
+
+    monkeypatch.setattr("inkpost.cli.ConsoleApp", FakeConsoleApp)
+    monkeypatch.delenv("INKPOST_PUBLIC_URL", raising=False)
+    config = _config(tmp_path)
+    data_dir = tmp_path / "data"
+
+    main(["console", "--data-dir", str(data_dir), "--config", str(config)])
+    assert seen == [False]
+
+    monkeypatch.setenv("INKPOST_PUBLIC_URL", "https://mail.example.com")
+    main(["console", "--data-dir", str(data_dir), "--config", str(config)])
+    assert seen == [False, True]

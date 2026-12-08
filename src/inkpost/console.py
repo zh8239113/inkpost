@@ -19,7 +19,9 @@ from inkpost.console_pages import (
     render_confirm,
     render_home,
     render_login,
+    render_oauth_clients_page,
     render_setup,
+    render_tokens,
 )
 from inkpost.errors import AuthFailed, InkpostError, MailError, ProbeExplanation, ValidationError
 from inkpost.oauth import OAuthStore
@@ -74,6 +76,7 @@ class ConsoleApp:
         send_email: bool = False,
         mcp_host: str = "127.0.0.1",
         mcp_port: int = 8000,
+        oauth_enabled: bool | None = None,
     ) -> None:
         self._store = store
         self._probe = probe or probe_account
@@ -82,6 +85,7 @@ class ConsoleApp:
         self._send_email = send_email
         self._mcp_host = mcp_host
         self._mcp_port = mcp_port
+        self._oauth_enabled = oauth_enabled
         self.allow_public = allow_public
         self._sessions: dict[str, Session] = {}
         self._lock = threading.Lock()
@@ -205,7 +209,11 @@ class ConsoleApp:
         if session is None or not session.admin:
             return self._redirect("/login", sid)
         if path == "/":
-            return self._home(session, sid, headers)
+            return self._home(session)
+        if path == "/tokens":
+            return self._tokens_page(session, headers)
+        if path == "/oauth-clients":
+            return self._oauth_clients_page(session)
         if path == "/accounts/new":
             return self._html(200, self._blank_form(session, error=None), None)
         if len(parts) == 3 and parts[0] == "accounts" and parts[2] == "edit":
@@ -323,20 +331,46 @@ class ConsoleApp:
         new_id, _new_session, _fresh = self._ensure(None, None, admin=True)
         return self._redirect("/", new_id)
 
-    def _home(self, session: Session, sid: str | None, headers: Mapping[str, str]) -> WebResponse:
+    def _oauth_is_enabled(self) -> bool:
+        if self._oauth_enabled is not None:
+            return self._oauth_enabled
+        return bool(self._oauth.clients()) or (self._store.directory / "oauth.json").is_file()
+
+    def _home(self, session: Session) -> WebResponse:
+        flashes = list(session.flashes)
+        session.flashes.clear()
+        page = render_home(
+            csrf=session.csrf,
+            accounts=self._store.records(),
+            flashes=flashes,
+            send_email=self._send_email,
+            oauth_enabled=self._oauth_is_enabled(),
+        )
+        return self._html(200, page, None)
+
+    def _tokens_page(self, session: Session, headers: Mapping[str, str]) -> WebResponse:
         flashes = list(session.flashes)
         reveal = session.reveal
         session.flashes.clear()
         session.reveal = None
-        page = render_home(
+        page = render_tokens(
             csrf=session.csrf,
-            accounts=self._store.records(),
             tokens=self._store.tokens(),
             flashes=flashes,
             reveal=reveal,
             mcp_url=self._mcp_url(headers),
-            send_email=self._send_email,
+            oauth_enabled=self._oauth_is_enabled(),
+        )
+        return self._html(200, page, None)
+
+    def _oauth_clients_page(self, session: Session) -> WebResponse:
+        flashes = list(session.flashes)
+        session.flashes.clear()
+        page = render_oauth_clients_page(
+            csrf=session.csrf,
             oauth_clients=self._oauth_rows(),
+            flashes=flashes,
+            oauth_enabled=self._oauth_is_enabled(),
         )
         return self._html(200, page, None)
 
@@ -361,6 +395,7 @@ class ConsoleApp:
             ),
             action=f"/accounts/{record.id}/delete",
             confirm_label="确定删除",
+            cancel_href="/",
         )
         return self._html(200, page, None)
 
@@ -377,6 +412,7 @@ class ConsoleApp:
             ),
             action=f"/tokens/{match.id}/revoke",
             confirm_label="确定吊销",
+            cancel_href="/tokens",
         )
         return self._html(200, page, None)
 
@@ -393,6 +429,7 @@ class ConsoleApp:
             ),
             action=f"/oauth-clients/{match.client_id}/revoke",
             confirm_label="确定吊销",
+            cancel_href="/oauth-clients",
         )
         return self._html(200, page, None)
 
@@ -400,7 +437,7 @@ class ConsoleApp:
         if not self._oauth.revoke_client(client_id):
             return self._text(404, "找不到这个客户端。\n")
         session.flashes.append(("ok", "客户端已吊销"))
-        return self._redirect("/", sid)
+        return self._redirect("/oauth-clients", sid)
 
     def _oauth_rows(self) -> tuple[tuple[str, str, str, str], ...]:
         return tuple(
@@ -512,15 +549,15 @@ class ConsoleApp:
             _info, plaintext = self._store.issue_token(form.get("label", ""))
         except InkpostError as exc:
             session.flashes.append(("error", _zh(exc.message)))
-            return self._redirect("/", sid)
+            return self._redirect("/tokens", sid)
         session.reveal = plaintext
-        return self._redirect("/", sid)
+        return self._redirect("/tokens", sid)
 
     def _revoke(self, token_id: str, session: Session, sid: str | None) -> WebResponse:
         if not self._store.revoke_token(token_id):
             return self._text(404, "找不到这个令牌。\n")
         session.flashes.append(("ok", "令牌已吊销"))
-        return self._redirect("/", sid)
+        return self._redirect("/tokens", sid)
 
     def _checked_probe(self, account: Account, password: str) -> None:
         try:
@@ -615,6 +652,7 @@ class ConsoleApp:
             error=error,
             detail=detail,
             send_email=self._send_email,
+            oauth_enabled=self._oauth_is_enabled(),
             provider=provider,
             account_id="",
             address=form.get("address", ""),
@@ -644,6 +682,7 @@ class ConsoleApp:
             error=error,
             detail=detail,
             send_email=self._send_email,
+            oauth_enabled=self._oauth_is_enabled(),
             provider=provider,
             account_id=record.id,
             address=form.get("address", record.address),
@@ -762,7 +801,7 @@ class ConsoleApp:
 def _clock(stamp: int | None) -> str:
     if not stamp:
         return "还没有"
-    return datetime.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
+    return datetime.datetime.fromtimestamp(stamp, tz=datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _cookie(sid: str, *, clear: bool = False) -> str:
