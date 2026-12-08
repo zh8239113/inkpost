@@ -18,6 +18,14 @@ LOGO_SVG = (
     "</svg>"
 )
 
+CHEVRON_SVG = (
+    '<svg class="nav-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" '
+    'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
+    'stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M6 3.75 10.25 8 6 12.25"></path>'
+    "</svg>"
+)
+
 THEME_CSS = """
 :root {
   color-scheme: light;
@@ -114,18 +122,34 @@ THEME_CSS = """
   display: none !important;
 }
 
+html {
+  min-height: 100%;
+  background-color: var(--background);
+}
+
 body {
   margin: 0;
+  min-height: 100%;
   min-height: 100vh;
+  position: relative;
   background-color: var(--background);
-  background-image:
-    radial-gradient(560px circle at 12% 14%, var(--blob-1), transparent 70%),
-    radial-gradient(620px circle at 88% 18%, var(--blob-2), transparent 72%),
-    radial-gradient(540px circle at 68% 86%, var(--blob-3), transparent 70%);
-  background-attachment: fixed;
   color: var(--foreground);
   font: 14.5px/1.55 var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--background);
+  background-image:
+    radial-gradient(50vh circle at 14% 18%, var(--blob-1), transparent 70%),
+    radial-gradient(52vh circle at 86% 22%, var(--blob-2), transparent 70%),
+    radial-gradient(42vh circle at 65% 66%, var(--blob-3), transparent 70%);
+  background-repeat: no-repeat;
 }
 
 a {
@@ -169,15 +193,20 @@ pre {
 .sidebar {
   width: 220px;
   flex-shrink: 0;
-  position: sticky;
-  top: 0;
-  height: 100vh;
-  overflow-y: auto;
-  padding: var(--space-5) var(--space-3);
+  align-self: stretch;
+  min-height: 100vh;
   background: var(--sidebar);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   backdrop-filter: blur(20px) saturate(180%);
   border-right: 1px solid var(--border);
+}
+
+.sidebar-inner {
+  position: sticky;
+  top: 0;
+  max-height: 100vh;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-3);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -231,16 +260,6 @@ pre {
   color: var(--muted-foreground);
 }
 
-.nav-toggle {
-  display: none;
-}
-
-.sidebar-nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
 .nav-group {
   margin: 0;
 }
@@ -249,8 +268,8 @@ pre {
   list-style: none;
   cursor: pointer;
   user-select: none;
-  padding: 4px var(--space-2);
-  font-size: 12px;
+  padding: 5px 10px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--muted-foreground);
   display: flex;
@@ -259,18 +278,29 @@ pre {
   border-radius: 6px;
 }
 
+.nav-group > summary:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
+
+.nav-group > summary::marker {
+  content: "";
+}
+
 .nav-group > summary::-webkit-details-marker {
   display: none;
 }
 
-.nav-group > summary::after {
-  content: "▾";
-  font-size: 11px;
-  opacity: 0.75;
+.nav-chevron {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.78;
+  transform: rotate(0deg);
 }
 
-.nav-group:not([open]) > summary::after {
-  content: "▸";
+.nav-group[open] > summary .nav-chevron {
+  transform: rotate(90deg);
 }
 
 .nav-items {
@@ -282,33 +312,6 @@ pre {
 
 .nav-logout {
   margin: 0;
-}
-
-.nav-link {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  padding: 7px 10px;
-  border-radius: var(--radius-sm);
-  color: var(--foreground);
-  font: inherit;
-  font-size: 14px;
-  text-decoration: none;
-  background: transparent;
-  border: 0;
-  text-align: left;
-  cursor: pointer;
-}
-
-.nav-link:hover {
-  background: var(--muted);
-  text-decoration: none;
-}
-
-.nav-link.is-active {
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-weight: 600;
 }
 
 .content-wrap {
@@ -656,6 +659,51 @@ button.danger:hover {
   background: var(--destructive-hover);
 }
 
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+button.nav-toggle,
+.nav-toggle {
+  display: none;
+}
+
+a.nav-link,
+button.nav-link {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-decoration: none;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+a.nav-link:hover,
+button.nav-link:hover {
+  background: var(--muted);
+  color: var(--foreground);
+  text-decoration: none;
+}
+
+a.nav-link.is-active,
+button.nav-link.is-active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
 .form-actions,
 .confirm-actions {
   display: flex;
@@ -836,10 +884,15 @@ td.actions form {
 
   .sidebar {
     width: 100%;
-    height: auto;
-    position: static;
+    min-height: 0;
     border-right: 0;
     border-bottom: 1px solid var(--border);
+  }
+
+  .sidebar-inner {
+    position: static;
+    max-height: none;
+    overflow: visible;
     padding: var(--space-3) var(--space-4);
     gap: var(--space-3);
   }
@@ -848,6 +901,7 @@ td.actions form {
     padding: 0;
   }
 
+  button.nav-toggle,
   .nav-toggle {
     display: inline-flex;
   }
@@ -921,6 +975,19 @@ td.actions form {
 
   tbody td.actions::before {
     margin-right: auto;
+  }
+
+  .cell-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    text-align: right;
+    min-width: 0;
+  }
+
+  .cell-stack .hint {
+    margin-top: 2px;
+    font-size: 12px;
   }
 
   tbody td.empty-cell {
@@ -1025,36 +1092,38 @@ def _sidebar(*, csrf: str, active: str, oauth_enabled: bool) -> str:
     )
     return f"""
     <aside class="sidebar">
-      <div class="sidebar-top">
-        {_brand_html(linked=True)}
-        <button type="button" class="button secondary small nav-toggle"
-          id="nav-toggle" aria-expanded="true" aria-controls="sidebar-nav">菜单</button>
+      <div class="sidebar-inner">
+        <div class="sidebar-top">
+          {_brand_html(linked=True)}
+          <button type="button" class="button secondary small nav-toggle"
+            id="nav-toggle" aria-expanded="true" aria-controls="sidebar-nav">菜单</button>
+        </div>
+        <nav class="sidebar-nav" id="sidebar-nav" aria-label="主导航">
+          <details class="nav-group" data-nav-group="mail" open>
+            <summary><span>邮箱</span>{CHEVRON_SVG}</summary>
+            <div class="nav-items">
+              {_nav_link("/", "邮箱账号", active=active == "accounts")}
+              {_nav_link("/accounts/new", "添加账号", active=active == "accounts-new")}
+            </div>
+          </details>
+          <details class="nav-group" data-nav-group="ai" open>
+            <summary><span>连接 AI</span>{CHEVRON_SVG}</summary>
+            <div class="nav-items">
+              {_nav_link("/tokens", "访问令牌", active=active == "tokens")}
+              {oauth_item}
+            </div>
+          </details>
+          <details class="nav-group" data-nav-group="system" open>
+            <summary><span>系统</span>{CHEVRON_SVG}</summary>
+            <div class="nav-items">
+              <form method="post" action="/logout" class="nav-logout">
+                <input type='hidden' name='csrf' value='{esc(csrf)}'>
+                <button type="submit" class="nav-link">退出登录</button>
+              </form>
+            </div>
+          </details>
+        </nav>
       </div>
-      <nav class="sidebar-nav" id="sidebar-nav" aria-label="主导航">
-        <details class="nav-group" data-nav-group="mail" open>
-          <summary>邮箱</summary>
-          <div class="nav-items">
-            {_nav_link("/", "邮箱账号", active=active == "accounts")}
-            {_nav_link("/accounts/new", "添加账号", active=active == "accounts-new")}
-          </div>
-        </details>
-        <details class="nav-group" data-nav-group="ai" open>
-          <summary>连接 AI</summary>
-          <div class="nav-items">
-            {_nav_link("/tokens", "访问令牌", active=active == "tokens")}
-            {oauth_item}
-          </div>
-        </details>
-        <details class="nav-group" data-nav-group="system" open>
-          <summary>系统</summary>
-          <div class="nav-items">
-            <form method="post" action="/logout" class="nav-logout">
-              <input type='hidden' name='csrf' value='{esc(csrf)}'>
-              <button type="submit" class="nav-link">退出登录</button>
-            </form>
-          </div>
-        </details>
-      </nav>
     </aside>
     """
 

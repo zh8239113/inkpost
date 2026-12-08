@@ -631,8 +631,9 @@ def _account_row(item: AccountRecord, csrf: str, *, send_email: bool) -> str:
         permission = "可发信（总开关未开）"
     return (
         f"<tr{row_class}>"
-        f"<td data-label='邮箱地址'><a class='account-link' href='/accounts/{esc(item.id)}/edit'>"
-        f"{esc(item.address)}</a><div class='hint'>编号 {esc(item.id)}</div></td>"
+        f"<td data-label='邮箱地址'><div class='cell-stack'>"
+        f"<a class='account-link' href='/accounts/{esc(item.id)}/edit'>{esc(item.address)}</a>"
+        f"<div class='hint'>编号 {esc(item.id)}</div></div></td>"
         f"<td data-label='类型'>{esc(kind)}</td>"
         f"<td data-label='权限'>{esc(permission)}</td>"
         f"<td data-label='状态'>{status}</td>"

@@ -614,6 +614,11 @@ def test_csp_header_unchanged_and_shared_theme_features(tmp_path: Path) -> None:
         assert "prefers-color-scheme: dark" in html_text
         assert "max-width: 760px" in html_text
         assert "navigator.clipboard" in html_text
+        assert "sidebar-inner" in html_text
+        assert "nav-chevron" in html_text
+        assert "button.nav-toggle" in html_text
+        assert "button.nav-link" in html_text
+        assert "body::before" in html_text
 
     consent_html = render_oauth_consent(
         csrf="c",
