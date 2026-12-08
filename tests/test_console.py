@@ -145,6 +145,7 @@ def test_setup_login_csrf_and_rate_limit(tmp_path: Path, caplog: pytest.LogCaptu
     )
     assert saved.status == 200
     assert "还没有账号" in client.text(saved)
+    assert client.text(saved).count("加好邮箱后，到") == 1
     assert "correct-horse" not in client.text(saved)
     assert "correct-horse" not in (tmp_path / "admin.json").read_text(encoding="utf-8")
 
@@ -268,13 +269,13 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
     assert store.get_secret("126") == "hidden-auth-code"
     assert "可存草稿" in client.text(created)
     assert '加好邮箱后，到 <a href="/tokens">访问令牌</a>' in client.text(created)
+    assert client.text(created).count("加好邮箱后，到") == 1
     assert "不要反代控制台" not in client.text(created)
     assert "hidden-auth-code" not in client.text(created)
     tokens_page = client.text(client.get("/tokens"))
     assert "http://127.0.0.1:8000/mcp" in tokens_page
     assert "（例如 Grok）" in tokens_page
-    assert "注意是 MCP 的端口" in tokens_page
-    assert "不是控制台的端口" in tokens_page
+    assert "地址填上面这个（注意是 MCP 的端口，不是控制台的端口）" in tokens_page
     assert "完整令牌只显示一次" in tokens_page
     assert "不要反代控制台" in tokens_page
     assert "data-copy" in tokens_page

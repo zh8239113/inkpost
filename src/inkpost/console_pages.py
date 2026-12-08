@@ -107,13 +107,15 @@ def render_login(*, csrf: str, error: str | None) -> str:
 
 
 def render_setup(*, csrf: str, error: str | None) -> str:
+    code_note = (
+        "一次性设置码在服务启动日志里（例如 <code>docker logs inkpost</code>），不会出现在本页。"
+    )
     return card_shell(
         "设置口令",
         f"""
         <h1>设置管理员口令</h1>
         <p class="page-desc">口令至少 8 位，只保存加密后的结果，页面上不会再显示。</p>
-        <p class="hint">一次性设置码在服务启动日志里（例如 <code>docker logs inkpost</code>），
-        不会出现在本页。</p>
+        <p class="hint">{code_note}</p>
         {_error(error)}
         <form method="post" action="/setup" autocomplete="off">
           {_csrf(csrf)}
@@ -235,12 +237,7 @@ def render_home(
         listing = """
         <section class="panel">
           <div class="empty-state">
-            <div>
-              <p class="hint">还没有账号。</p>
-              <p class="hint">
-                加好邮箱后，到 <a href="/tokens">访问令牌</a> 生成令牌，填进 AI 助手。
-              </p>
-            </div>
+            <p class="hint">还没有账号。</p>
             <a class="button" href="/accounts/new">添加账号</a>
           </div>
         </section>
@@ -296,6 +293,14 @@ def render_tokens(
           <p class="hint">还没有令牌。</p>
         </section>
         """
+    mcp_hint = (
+        "在 AI 助手（例如 Grok）里添加 MCP 服务器，地址填上面这个"
+        "（注意是 MCP 的端口，不是控制台的端口），认证选 Bearer token，填你生成的令牌。"
+    )
+    proxy_hint = (
+        "配了 HTTPS 域名就填 <code>https://你的域名/mcp</code>。"
+        "只给 MCP 端口做反向代理，不要反代控制台。"
+    )
     return page_shell(
         "访问令牌",
         f"""
@@ -313,10 +318,8 @@ def render_tokens(
             <code>{esc(mcp_url)}</code>
             <button type="button" class="button secondary small" data-copy>复制</button>
           </div>
-          <p class="hint">在 AI 助手（例如 Grok）里添加 MCP 服务器，地址填上面这个
-          （注意是 MCP 的端口，不是控制台的端口），认证选 Bearer token，填你生成的令牌。</p>
-          <p class="hint">配了 HTTPS 域名就填 <code>https://你的域名/mcp</code>。
-          只给 MCP 端口做反向代理，不要反代控制台。</p>
+          <p class="hint">{mcp_hint}</p>
+          <p class="hint">{proxy_hint}</p>
         </section>
         <section class="panel">
           <h2>生成令牌</h2>
