@@ -389,8 +389,10 @@ def test_oauth_flow_refresh_replay_and_revoke(tmp_path: Path) -> None:
                 {"csrf": _csrf(session.text(session.get("/login"))), "password": "correct-horse"},
             )
         )
-        assert "Grok &lt;bot&gt;" in session.text(home)
         assert "已授权的客户端" in session.text(home)
+        clients_page = session.get("/oauth-clients")
+        assert clients_page.status == 200
+        assert "Grok &lt;bot&gt;" in session.text(clients_page)
         confirm = session.get(f"/oauth-clients/{client_id}/revoke")
         assert confirm.status == 200
         assert "确定吊销" in session.text(confirm)

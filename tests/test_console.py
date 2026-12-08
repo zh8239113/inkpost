@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from inkpost.console import ConsoleApp, client_is_private
+from inkpost.console_pages import render_oauth_consent, render_oauth_return
 from inkpost.errors import AuthFailed, ConfigError
 from inkpost.probe import probe_account
 from inkpost.throttle import LOGIN_LIMIT
@@ -207,9 +208,10 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
     form = client.get("/accounts/new")
     assert form.status == 200
     page = client.text(form)
-    assert "登录微软" in page
+    assert "微软邮箱（Outlook）登录还没做好，暂时不能添加。" in page
+    assert "登录微软" not in page
     assert "Sign in with Microsoft" not in page
-    assert "disabled" in page
+    assert " disabled>" not in page
     assert "login.microsoftonline.com" not in page
     assert "https://mail.126.com/" in page
     assert "https://mail.qq.com/" in page
@@ -263,13 +265,18 @@ def test_save_requires_a_successful_fake_login_and_hides_the_code(
     assert any(call[0] == "ID" for call in imap.calls)
     assert store.get_secret("126") == "hidden-auth-code"
     assert "可存草稿" in client.text(created)
-    assert "http://127.0.0.1:8000/mcp" in client.text(created)
-    assert "不要反代控制台" in client.text(created)
+    assert "不要反代控制台" not in client.text(created)
     assert "hidden-auth-code" not in client.text(created)
+    tokens_page = client.text(client.get("/tokens"))
+    assert "http://127.0.0.1:8000/mcp" in tokens_page
+    assert "不要反代控制台" in tokens_page
+    assert "data-copy" in tokens_page
+    assert "hidden-auth-code" not in tokens_page
     assert "hidden-auth-code" not in (tmp_path / "accounts.json").read_text(encoding="utf-8")
     assert b"hidden-auth-code" not in (tmp_path / "secrets.enc").read_bytes()
     edit = client.get("/accounts/126/edit")
     assert "hidden-auth-code" not in client.text(edit)
+    assert "微软邮箱（Outlook）登录还没做好" not in client.text(edit)
     assert 'type="password"' in client.text(edit)
     outlook = client.post(
         "/accounts",
@@ -311,9 +318,8 @@ def test_retest_failure_marks_the_row_red(tmp_path: Path, caplog: pytest.LogCapt
     token = _csrf(client.text(home))
     failed = client.follow(client.post("/accounts/box/retest", {"csrf": token}))
     body = client.text(failed)
-    assert "is-failed" in body
+    assert "class='is-failed'" in body
     assert "授权失败" in body
-    assert "#9f1239" in body
     assert "hidden-auth-code" not in body
     assert "hidden-auth-code" not in caplog.text
     assert store.record("box").status == "auth_failed"
@@ -363,8 +369,8 @@ def test_token_is_shown_once(tmp_path: Path) -> None:
     client.follow(
         client.post("/login", {"csrf": _csrf(client.text(login)), "password": "correct-horse"})
     )
-    home = client.text(client.get("/"))
-    shown = client.follow(client.post("/tokens", {"csrf": _csrf(home), "label": "grok"}))
+    tokens_before = client.text(client.get("/tokens"))
+    shown = client.follow(client.post("/tokens", {"csrf": _csrf(tokens_before), "label": "grok"}))
     body = client.text(shown)
     info = store.tokens()[0]
     reveal = body.split("class='reveal'", 1)[1]
@@ -373,8 +379,9 @@ def test_token_is_shown_once(tmp_path: Path) -> None:
     assert token.startswith(info.prefix)
     assert store.authenticate_token(token).id == info.id
     assert token not in (tmp_path / "tokens.json").read_text(encoding="utf-8")
-    again = client.text(client.get("/"))
+    again = client.text(client.get("/tokens"))
     assert token not in again
+    assert info.prefix in again
     revoked = client.follow(client.post(f"/tokens/{info.id}/revoke", {"csrf": _csrf(again)}))
     assert store.authenticate_token(token) is None
     assert "已吊销" in client.text(revoked)
@@ -401,6 +408,7 @@ def test_delete_and_revoke_ask_before_they_change_anything(tmp_path: Path) -> No
     assert "确定删除" in body
     assert "you@qq.com" in body
     assert 'class="danger"' in body or "class='danger'" in body
+    assert 'href="/"' in body
     assert store.record("qq") is not None
     gone = client.follow(client.post("/accounts/qq/delete", {"csrf": _csrf(body)}))
     assert gone.status == 200
@@ -410,6 +418,7 @@ def test_delete_and_revoke_ask_before_they_change_anything(tmp_path: Path) -> No
     revoke_page = client.text(client.get(f"/tokens/{_info.id}/revoke"))
     assert "确定吊销" in revoke_page
     assert "家里的助手" in revoke_page
+    assert 'href="/tokens"' in revoke_page
     assert store.authenticate_token(token) is not None
     client.follow(client.post(f"/tokens/{_info.id}/revoke", {"csrf": _csrf(revoke_page)}))
     assert store.authenticate_token(token) is None
@@ -527,3 +536,97 @@ def test_bad_replacement_code_keeps_a_working_account_green(tmp_path: Path) -> N
     home = client.text(client.get("/"))
     assert "class='is-failed'" not in home
     assert "授权失败" not in home
+
+
+def test_tokens_and_oauth_clients_require_login_and_gate_sidebar(tmp_path: Path) -> None:
+    store = DataStore.open(tmp_path)
+    app = ConsoleApp(store, probe=lambda *args, **kwargs: None)
+    anon = Client(app)
+    for path in ("/tokens", "/oauth-clients"):
+        res = anon.get(path)
+        assert res.status == 303
+        assert dict(res.headers)["Location"] == "/setup"
+
+    store.set_admin_password("correct-horse")
+    logged_out = Client(app)
+    for path in ("/tokens", "/oauth-clients"):
+        res = logged_out.get(path)
+        assert res.status == 303
+        assert dict(res.headers)["Location"] == "/login"
+
+    client = Client(app)
+    login = client.follow(client.get("/login"))
+    home = client.follow(
+        client.post("/login", {"csrf": _csrf(client.text(login)), "password": "correct-horse"})
+    )
+    home_html = client.text(home)
+    assert 'href="/tokens"' in home_html
+    assert 'href="/oauth-clients"' not in home_html
+
+    oauth_off = client.get("/oauth-clients")
+    assert oauth_off.status == 200
+    assert "OAuth 未开启" in client.text(oauth_off)
+
+    enabled_app = ConsoleApp(store, probe=lambda *args, **kwargs: None, oauth_enabled=True)
+    enabled_client = Client(enabled_app)
+    login_on = enabled_client.follow(enabled_client.get("/login"))
+    home_on = enabled_client.follow(
+        enabled_client.post(
+            "/login",
+            {"csrf": _csrf(enabled_client.text(login_on)), "password": "correct-horse"},
+        )
+    )
+    assert 'href="/oauth-clients"' in enabled_client.text(home_on)
+    oauth_on = enabled_client.get("/oauth-clients")
+    assert oauth_on.status == 200
+    assert "还没有通过 OAuth 授权的客户端。" in enabled_client.text(oauth_on)
+
+
+def test_csp_header_unchanged_and_shared_theme_features(tmp_path: Path) -> None:
+    expected_csp = (
+        "default-src 'none'; style-src 'unsafe-inline'; "
+        "script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'"
+    )
+    store = DataStore.open(tmp_path)
+    app = ConsoleApp(store, probe=lambda *args, **kwargs: None, oauth_enabled=True)
+    client = Client(app)
+
+    setup = client.get("/setup")
+    assert setup.status == 200
+    assert dict(setup.headers)["Content-Security-Policy"] == expected_csp
+
+    store.set_admin_password("correct-horse")
+    login = client.get("/login")
+    assert login.status == 200
+    assert dict(login.headers)["Content-Security-Policy"] == expected_csp
+
+    client.follow(
+        client.post("/login", {"csrf": _csrf(client.text(login)), "password": "correct-horse"})
+    )
+    for path in ("/", "/tokens", "/oauth-clients", "/accounts/new"):
+        response = client.get(path)
+        assert response.status == 200
+        assert dict(response.headers)["Content-Security-Policy"] == expected_csp
+        html_text = client.text(response)
+        assert "data:image" not in html_text
+        assert "<script src=" not in html_text
+        assert "<link " not in html_text
+        assert "prefers-color-scheme: dark" in html_text
+        assert "max-width: 760px" in html_text
+        assert "navigator.clipboard" in html_text
+
+    consent_html = render_oauth_consent(
+        csrf="c",
+        txn="t",
+        client_name="Cursor",
+        redirect_uri="http://localhost:8787/cb",
+        needs_password=True,
+    )
+    assert "auth-card" in consent_html
+    assert "prefers-color-scheme: dark" in consent_html
+    assert "<script" not in consent_html
+
+    return_html = render_oauth_return(redirect_uri="http://localhost:8787/cb?code=1")
+    assert "auth-card" in return_html
+    assert 'http-equiv="refresh"' in return_html
+    assert "<script" not in return_html

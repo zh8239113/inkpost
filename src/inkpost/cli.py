@@ -18,6 +18,7 @@ from inkpost.oauth import (
     BEARER_ONLY_HINT,
     assemble_http,
     build_mcp_app,
+    resolve_public_url,
     resolve_trusted_proxies,
     uvicorn_proxy_kwargs,
 )
@@ -167,6 +168,7 @@ def _console(args: argparse.Namespace) -> None:
         send_email=config.features.send_email,
         mcp_host=args.mcp_host,
         mcp_port=args.mcp_port,
+        oauth_enabled=bool(resolve_public_url(config)),
     )
     _announce_console(host, args.port, store.admin_is_set(), app.setup_code)
     server = app.make_server(host, args.port)
@@ -193,6 +195,7 @@ def _up(args: argparse.Namespace) -> None:
         send_email=config.features.send_email,
         mcp_host=args.host,
         mcp_port=args.port,
+        oauth_enabled=bool(public_url),
     )
     console = app.serve_in_thread(args.console_host, args.console_port)
     _announce_console(args.console_host, args.console_port, store.admin_is_set(), app.setup_code)
